@@ -51,10 +51,6 @@ typedef struct {
     float inv2a;
     int extended;
 } radial_gradient_values_t;
-static inline void color_to_color(plutovg_color_t* color,
-                                  ::gfx::vector_pixel* out_color) {
-    *out_color = ::gfx::vector_pixel(color->r, color->g, color->b, color->a);
-}
 static inline uint32_t combine_color_with_opacity(const plutovg_color_t* color,
                                                   float opacity) {
     uint32_t a = lroundf(color->a * opacity * 255);

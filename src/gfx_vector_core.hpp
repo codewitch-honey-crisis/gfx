@@ -68,8 +68,8 @@ enum struct texture_type {
 };
 class texture;
 namespace helpers {   
-    static void texture_set_callback(texture* txt, const_blt_span* source,on_direct_read_callback_type read_callback);
-    static void texture_set_callback(texture* txt, void* source,vector_on_read_callback_type read_callback);
+    inline void texture_set_callback(texture* txt, const_blt_span* source,on_direct_read_callback_type read_callback);
+    inline void texture_set_callback(texture* txt, void* source,vector_on_read_callback_type read_callback);
     template<typename Source>
     static gfx_result read_callback(point16 location,vector_pixel* out_pixel, void* state) {
         Source& dst = *(Source*)state;
@@ -141,11 +141,11 @@ public:
 
 };
 namespace helpers {
-    static void texture_set_callback(gfx::texture* txt, gfx::const_blt_span* source,gfx::on_direct_read_callback_type read_callback) {
+    inline void texture_set_callback(gfx::texture* txt, gfx::const_blt_span* source,gfx::on_direct_read_callback_type read_callback) {
         txt->direct=source;
         txt->on_direct_read_callback = read_callback;
     }
-    static void texture_set_callback(gfx::texture* txt, void* source,gfx::vector_on_read_callback_type read_callback) {
+    inline void texture_set_callback(gfx::texture* txt, void* source,gfx::vector_on_read_callback_type read_callback) {
         txt->on_read_callback = read_callback;
         txt->on_read_callback_state = source;
     }

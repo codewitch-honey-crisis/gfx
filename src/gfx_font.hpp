@@ -135,7 +135,6 @@ namespace gfx {
         inline text_info(const char* text, const ::gfx::font& font, uint16_t tab_width = 4, const text_encoder& encoding = text_encoding::utf8,font_measure_cache* measure_cache = nullptr, font_draw_cache* draw_cache =nullptr ) {
             this->text = (text_handle)text;
             this->text_byte_count = strlen(text);
-            this->text_byte_count = text_byte_count;
             this->text_font = &font;
             this->tab_width = tab_width;
             this->encoding = &encoding;

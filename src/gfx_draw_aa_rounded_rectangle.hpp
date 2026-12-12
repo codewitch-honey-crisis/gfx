@@ -100,7 +100,6 @@ class xdraw_aa_rounded_rectangle {
         rgba_pixel<32> cfgpx;
         convert_palette_to<Destination, rgba_pixel<32>>(destination, fgpx, &cfgpx);
         cfgpx.opacity8_inplace(255);
-        typename Destination::pixel_type bgpx, dpx;
         gfx_result r_res;
 
         // AA work area: the shape padded by 1px (only the outer corners have an

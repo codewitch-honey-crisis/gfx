@@ -275,7 +275,7 @@ void plutovg_font_face_get_glyph_metrics(const plutovg_font_face_t* face, float 
     }
 }
 
-static bool glyph_traverse_func(void* closure, plutovg_path_command_t command, const ::gfx::pointf* points, int npoints)
+static bool glyph_traverse_func(void* closure, plutovg_path_command_t command, const ::gfx::pointf* points, int /*npoints*/)
 {
     plutovg_path_t* path = (plutovg_path_t*)(closure);
     switch(command) {

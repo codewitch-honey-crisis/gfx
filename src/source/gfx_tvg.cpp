@@ -936,7 +936,6 @@ static result_t tvg_parse_lines(tvg_context_t* ctx,size_t size, const tvg_style_
 }
 static result_t tvg_parse_fill_paths(tvg_context_t* ctx, size_t size, const tvg_style_t* style) {
     result_t res=TVG_SUCCESS;
-    size_t total = 0;
     uint32_t* sizes = (uint32_t*)malloc(size*sizeof(uint32_t));
     if(sizes==NULL) {
         return TVG_E_OUT_OF_MEMORY;
@@ -947,7 +946,6 @@ static result_t tvg_parse_fill_paths(tvg_context_t* ctx, size_t size, const tvg_
          if(res!=TVG_SUCCESS) {
             goto error;
          }
-         total += sizes[i];
     }
     ctx->cvs->fill_rule(fill_rule::even_odd);
     ctx->cvs->stroke_paint_type(paint_type::none);
@@ -968,9 +966,8 @@ error:
     free(sizes);
     return res;
 }
-static result_t tvg_parse_line_paths(tvg_context_t* ctx, size_t size, const tvg_style_t* line_style, float line_width) {
+static result_t tvg_parse_line_paths(tvg_context_t* ctx, size_t size, const tvg_style_t* line_style, float /*line_width*/) {
     result_t res=TVG_SUCCESS;
-    size_t total = 0;
     uint32_t* sizes = (uint32_t*)malloc(size*sizeof(uint32_t));
     if(sizes==NULL) {
         return TVG_E_OUT_OF_MEMORY;
@@ -982,7 +979,6 @@ static result_t tvg_parse_line_paths(tvg_context_t* ctx, size_t size, const tvg_
          if(res!=TVG_SUCCESS) {
             goto error;
          }
-         total += sizes[i];
     }
     ctx->cvs->fill_rule(fill_rule::even_odd);
     ctx->cvs->stroke_paint_type(paint_type::none);
@@ -1092,7 +1088,6 @@ static result_t tvg_parse_outline_fill_rectangles(tvg_context_t* ctx,size_t size
 
 static result_t tvg_parse_outline_fill_paths(tvg_context_t* ctx, size_t size, const tvg_style_t* fill_style,const tvg_style_t* line_style,float line_width) {
     result_t res=TVG_SUCCESS;    
-    size_t total = 0;
     uint32_t* sizes = (uint32_t*)malloc(size*sizeof(uint32_t));
     if(sizes==NULL) {
         return TVG_E_OUT_OF_MEMORY;
@@ -1104,7 +1099,6 @@ static result_t tvg_parse_outline_fill_paths(tvg_context_t* ctx, size_t size, co
             free(sizes);
             return res;
          }
-         total += sizes[i];
     }
     ctx->cvs->fill_rule(fill_rule::even_odd);
     
@@ -1326,7 +1320,7 @@ error:
     return res;
 }
 
-gfx_result canvas::render_tvg(stream& document, const matrix& transform,void*(*allocator)(size_t),void*(*reallocator)(void*,size_t),void(*deallocator)(void*)) {
+gfx_result canvas::render_tvg(stream& document, const matrix& transform,void*(*/*allocator*/)(size_t),void*(*/*reallocator*/)(void*,size_t),void(*/*deallocator*/)(void*)) {
     return tvg_render_document(document,*this,transform);
 }
 gfx_result canvas::tvg_dimensions(stream& document, sizef* out_dimensions) {

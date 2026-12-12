@@ -58,9 +58,8 @@ gfx_result jpg_image::initialize()
     }
     m_stream->seek(0);
     
-    unsigned int ofs;
     uint16_t marker;
-    ofs = marker = 0;
+    marker = 0;
     uint8_t tmp8;
     uint8_t data4[4];
     size_t len;
@@ -72,7 +71,6 @@ gfx_result jpg_image::initialize()
         {
             return gfx_result::io_error;
         }
-        ++ofs;
         marker = marker << 8 | tmp8;
     } while (marker != 0xFFD8);
     while (1)
@@ -86,7 +84,6 @@ gfx_result jpg_image::initialize()
         if (len <= 2 || (marker >> 8) != 0xFF)
             return gfx_result::invalid_format;
         len -= 2;       /* Segent content size */
-        ofs += 4 + len; /* Number of bytes loaded */
         switch (marker & 0xFF)
         {
         case 0xC0: /* SOF0 (baseline JPEG) */

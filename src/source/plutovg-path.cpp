@@ -733,7 +733,7 @@ plutovg_path_t* plutovg_path_clone(const plutovg_path_t* path,void*(*allocator)(
     return clone;
 }
 
-static bool clone_traverse_func(void* closure, plutovg_path_command_t command, const ::gfx::pointf* points, int npoints)
+static bool clone_traverse_func(void* closure, plutovg_path_command_t command, const ::gfx::pointf* points, int /*npoints*/)
 {
     plutovg_path_t* path = (plutovg_path_t*)(closure);
     switch(command) {

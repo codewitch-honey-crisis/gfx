@@ -11,9 +11,6 @@ typedef uint8_t UTF8;   /* typically 8 bits */
 #define UNI_MAX_UTF32 (UTF32)0x7FFFFFFF
 #define UNI_MAX_LEGAL_UTF32 (UTF32)0x0010FFFF
 
-static const int halfShift = 10; /* used for shifting by 10 bits */
-static const UTF32 halfBase = 0x0010000UL;
-static const UTF32 halfMask = 0x3FFUL;
 #define UNI_SUR_HIGH_START (UTF32)0xD800
 #define UNI_SUR_HIGH_END (UTF32)0xDBFF
 #define UNI_SUR_LOW_START (UTF32)0xDC00
@@ -29,7 +26,6 @@ static const char trailingBytesForUTF8[256] = {
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5};
 static const UTF32 offsetsFromUTF8[6] = {0x00000000UL, 0x00003080UL, 0x000E2080UL,
                                          0x03C82080UL, 0xFA082080UL, 0x82082080UL};
-static const UTF8 firstByteMark[7] = {0x00, 0x00, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC};
 static bool is_legal_utf8(const UTF8* source, int length) {
     UTF8 a;
     const UTF8* srcptr = source + length;
@@ -157,9 +153,9 @@ gfx_result static latin1_to_utf8(const char* in,  size_t* in_out_in_length, char
     const char* inend = in + *in_out_in_length;
     *in_out_in_length = 0;
     *in_out_utf8_out_length = 0;
-    char c;
+    unsigned char c;
     while (in < inend) {
-        c = *in++;
+        c = (unsigned char)*in++;
         ++*in_out_in_length;
         if (c < 0x80) {
             if (utf8_out >= outend) return gfx_result::out_of_memory;
@@ -182,7 +178,7 @@ gfx_result static latin1_to_utf8(const char* in,  size_t* in_out_in_length, char
 gfx_result text_encoding::utf8_encoder::to_utf32(const text_handle in, int32_t* out_codepoint, size_t* in_out_length) const {
     const char* pin = (const char *)in;
     if(*in_out_length==0) {
-        *in_out_length = trailingBytesForUTF8[(size_t)*pin]+1;
+        *in_out_length = trailingBytesForUTF8[(uint8_t)*pin]+1;
     }
     return utf8_to_utf32(pin, out_codepoint, in_out_length);
 }
@@ -190,7 +186,7 @@ gfx_result text_encoding::utf8_encoder::to_utf32(const text_handle in, int32_t* 
 gfx_result text_encoding::latin1_encoder::to_utf32(const text_handle in, int32_t* out_codepoint, size_t* in_out_length) const {
     const char* pin = (const char *)in;
     if(*in_out_length==0) {
-        *in_out_length = trailingBytesForUTF8[(size_t)*pin]+1;
+        *in_out_length = trailingBytesForUTF8[(uint8_t)*pin]+1;
     }
     char out_tmp1[4];
     size_t outlen = sizeof(out_tmp1);

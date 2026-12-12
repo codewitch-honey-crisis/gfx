@@ -175,7 +175,7 @@ uint16_t vlw_font::base_line() const {
     return m_bmp_size_max.height;
 }
 
-gfx_result vlw_font::on_measure(int32_t codepoint1,int32_t codepoint2, font_glyph_info* out_glyph_info) const{
+gfx_result vlw_font::on_measure(int32_t codepoint1,int32_t /*codepoint2*/, font_glyph_info* out_glyph_info) const{
     if(!initialized()) {
         return gfx_result::invalid_state;
     }

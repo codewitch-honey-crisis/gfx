@@ -34,16 +34,16 @@ class xdraw_rounded_rectangle {
         if (gfx_result::success != r)
             return r;
 
-        r = xdraw_arc::arc(destination, srect16(sr.top_left(), ssize16(rw + 1, rh + 1)), color, clip, false);
+        r = xdraw_arc::arc(destination, srect16(sr.top_left(), ssize16(rw + 1, rh + 1)), color, clip);
         if (gfx_result::success != r)
             return r;
-        r = xdraw_arc::arc(destination, srect16(spoint16(sr.x2 - rw, sr.y1), ssize16(rw + 1, rh + 1)).flip_horizontal(), color, clip, false);
+        r = xdraw_arc::arc(destination, srect16(spoint16(sr.x2 - rw, sr.y1), ssize16(rw + 1, rh + 1)).flip_horizontal(), color, clip);
         if (gfx_result::success != r)
             return r;
-        r = xdraw_arc::arc(destination, srect16(spoint16(sr.x1, sr.y2 - rh), ssize16(rw, rh)).flip_vertical(), color, clip, false);
+        r = xdraw_arc::arc(destination, srect16(spoint16(sr.x1, sr.y2 - rh), ssize16(rw, rh)).flip_vertical(), color, clip);
         if (gfx_result::success != r)
             return r;
-        return xdraw_arc::arc(destination, srect16(spoint16(sr.x2 - rw, sr.y2 - rh), ssize16(rw + 1, rh)).flip_all(), color, clip, false);
+        return xdraw_arc::arc(destination, srect16(spoint16(sr.x2 - rw, sr.y2 - rh), ssize16(rw + 1, rh)).flip_all(), color, clip);
     }
 
 public:

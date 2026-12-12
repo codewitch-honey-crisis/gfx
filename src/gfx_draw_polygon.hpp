@@ -14,7 +14,6 @@ class xdraw_polygon {
         const spoint16* pb = path.begin();
         const spoint16* pe = path.end() - 1;
         const spoint16* p = pb;
-        size_t path_size = path.size();
         while (p != pe) {
             const spoint16 p1 = *p;
             ++p;

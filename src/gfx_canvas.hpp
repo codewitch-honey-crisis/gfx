@@ -34,7 +34,6 @@ struct canvas_text_info final {
     inline canvas_text_info(const char* text, stream& ttf_font, const text_encoder& encoding = text_encoding::utf8) {
         this->text = (text_handle)text;
         this->text_byte_count = strlen(text);
-        this->text_byte_count = text_byte_count;
         this->ttf_font = &ttf_font;
         this->ttf_font_face = 0;
         this->encoding = &encoding;

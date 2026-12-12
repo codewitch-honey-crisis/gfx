@@ -333,32 +333,32 @@ struct svg_attrib {
     char visible;
 };
 struct svg_css_has {
-    long id : 1;
-    long xform : 1;
-    long color : 1;
-    long fillColor : 1;
-    long strokeColor : 1;
-    long opacity : 1;
-    long fillOpacity : 1;
-    long strokeOpacity : 1;
+    unsigned long id : 1;
+    unsigned long xform : 1;
+    unsigned long color : 1;
+    unsigned long fillColor : 1;
+    unsigned long strokeColor : 1;
+    unsigned long opacity : 1;
+    unsigned long fillOpacity : 1;
+    unsigned long strokeOpacity : 1;
 
-    long fillGradient : 1;
-    long strokeGradient : 1;
-    long strokeWidth : 1;
-    long strokeDashArray : 1;
-    long strokeDashOffset : 1;
-    long strokeLineJoin : 1;
-    long strokeLineCap : 1;
-    long miterLimit : 1;
+    unsigned long fillGradient : 1;
+    unsigned long strokeGradient : 1;
+    unsigned long strokeWidth : 1;
+    unsigned long strokeDashArray : 1;
+    unsigned long strokeDashOffset : 1;
+    unsigned long strokeLineJoin : 1;
+    unsigned long strokeLineCap : 1;
+    unsigned long miterLimit : 1;
 
-    long fillRule : 1;
-    long fontSize : 1;
-    long stopOpacity : 1;
-    long stopOffset : 1;
-    long stopColor : 1;
-    long hasFill : 1;
-    long hasStroke : 1;
-    long visible : 1;
+    unsigned long fillRule : 1;
+    unsigned long fontSize : 1;
+    unsigned long stopOpacity : 1;
+    unsigned long stopOffset : 1;
+    unsigned long stopColor : 1;
+    unsigned long hasFill : 1;
+    unsigned long hasStroke : 1;
+    unsigned long visible : 1;
 };
 struct svg_css_data {
     bool is_id;
@@ -2654,7 +2654,7 @@ static result_t svg_parse_poly_points(svg_context& ctx, const char** current,can
 }
 static result_t svg_parse_paint(svg_context& ctx, const char** current,
                                 char* out_visibility, vector_pixel* out_color,
-                                char* out_id, size_t max_id) {
+                                char* out_id, size_t /*max_id*/) {
     *out_visibility = 0;
     *out_id = 0;
     *out_color = SVG_RGB(0, 0, 0);
@@ -3183,7 +3183,7 @@ static float svg_resolve_stop_offset(const svg_coord& offset) {
     float v = offset.units == UNITS_PERCENT ? offset.value / 100.f : offset.value;
     return v < 0.f ? 0.f : v > 1.f ? 1.f : v;
 }
-static result_t svg_build_gradient(svg_context& ctx, const rectf& local_bounds, const matrix& transform, svg_grad_data* data, gradient* out_grad) {
+static result_t svg_build_gradient(svg_context& ctx, const rectf& local_bounds, const matrix& /*transform*/, svg_grad_data* data, gradient* out_grad) {
     out_grad->type = data->type;
     out_grad->stops_size = 0;
     out_grad->stops = nullptr;

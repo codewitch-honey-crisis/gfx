@@ -274,14 +274,14 @@ struct pixel_init_impl<PixelType, Count, ChannelTrait, ChannelTraits...> {
 };
 template <typename PixelType, int Count>
 struct pixel_init_impl<PixelType, Count> {
-    constexpr static inline void init(PixelType& pixel) {
+    constexpr static inline void init(PixelType& /*pixel*/) {
     }
-    constexpr static inline void initf(PixelType& pixel) {
+    constexpr static inline void initf(PixelType& /*pixel*/) {
     }
 };
 template <typename PixelType, bool HasAlpha>
 struct pixel_get_alpha_255 {
-    constexpr inline static uint8_t value(PixelType px) {
+    constexpr inline static uint8_t value(PixelType /*px*/) {
         return 255;
     }
 };
@@ -295,7 +295,7 @@ struct pixel_get_alpha_255<PixelType, true> {
 };
 template <typename PixelType, bool HasAlpha>
 struct pixel_get_alpha {
-    constexpr inline static float valuer(PixelType px) {
+    constexpr inline static float valuer(PixelType /*px*/) {
         return 1.0f;
     }
 };
@@ -308,7 +308,7 @@ struct pixel_get_alpha<PixelType, true> {
 template <typename PixelType, bool HasAlpha>
 struct pixel_set_alpha {
     using type = float;
-    constexpr inline static void valuer(PixelType& px, type dummy) {
+    constexpr inline static void valuer(PixelType& /*px*/, type /*dummy*/) {
     }
 };
 template <typename PixelType>
@@ -321,7 +321,7 @@ struct pixel_set_alpha<PixelType, true> {
 template <typename PixelType, bool HasAlpha>
 struct pixel_set_alpha_255 {
     using type = uint8_t;
-    constexpr inline static void value(PixelType& px, type dummy) {
+    constexpr inline static void value(PixelType& /*px*/, type /*dummy*/) {
     }
 };
 template <typename PixelType>
@@ -359,13 +359,13 @@ struct pixel_diff_impl<PixelType, Count, ChannelTrait, ChannelTraits...> {
 };
 template <typename PixelType, int Count>
 struct pixel_diff_impl<PixelType, Count> {
-    constexpr static inline double diff_sum(PixelType lhs, PixelType rhs) {
+    constexpr static inline double diff_sum(PixelType /*lhs*/, PixelType /*rhs*/) {
         return 0.0;
     }
-    constexpr static inline bits::uintx<HTCW_MAX_WORD> diff_sum_fast(PixelType lhs, PixelType rhs) {
+    constexpr static inline bits::uintx<HTCW_MAX_WORD> diff_sum_fast(PixelType /*lhs*/, PixelType /*rhs*/) {
         return 0;
     }
-    constexpr static inline uint32_t diff_sum8(PixelType lhs, PixelType rhs) {
+    constexpr static inline uint32_t diff_sum8(PixelType /*lhs*/, PixelType /*rhs*/) {
         return 0;
     }
 };
@@ -401,9 +401,9 @@ struct pixel_blend_impl<PixelType, Count, ChannelTrait, ChannelTraits...> {
 };
 template <typename PixelType, int Count>
 struct pixel_blend_impl<PixelType, Count> {
-    constexpr static inline void blend_val(PixelType lhs, PixelType rhs, double amount, PixelType* out_pixel) {
+    constexpr static inline void blend_val(PixelType /*lhs*/, PixelType /*rhs*/, double /*amount*/, PixelType* /*out_pixel*/) {
     }
-    constexpr static inline void blend_val255(PixelType lhs, PixelType rhs, uint8_t amount, PixelType* out_pixel) {
+    constexpr static inline void blend_val255(PixelType /*lhs*/, PixelType /*rhs*/, uint8_t /*amount*/, PixelType* /*out_pixel*/) {
     }
 };
 template<typename PixelType, bool IsIndexed, typename ...ChannelTraits>
@@ -454,7 +454,7 @@ struct pixel_blend_helper<PixelType,false,ChannelTraits...> {
             // raw integer alpha; both are the same channel/scale, so the scale cancels in a1/a2
             const int a1 = (int)lhs.template channel_unchecked<ai>();
             const int a2 = (int)rhs.template channel_unchecked<ai>();
-            int rr;
+            int rr = 0;
             if (a2 == 0) {
                 rr = (a1 != 0) ? 255 : ratio;   // a1/a2 -> +inf clamps to full; 0/0 -> leave ratio be
             } else {
@@ -499,10 +499,10 @@ template<typename Target, bool IsIndexed, typename ...ChannelTraits>
 struct pixel_blend_helper_pal {};
 template<typename Target,typename ...ChannelTraits>
 struct pixel_blend_helper_pal<Target,false,ChannelTraits...> {
-    static constexpr gfx_result blend(const Target& target, pixel<ChannelTraits...> lhs, pixel<ChannelTraits...> rhs, double ratio, pixel<ChannelTraits...>* out_pixel) {
+    static constexpr gfx_result blend(const Target& /*target*/, pixel<ChannelTraits...> lhs, pixel<ChannelTraits...> rhs, double ratio, pixel<ChannelTraits...>* out_pixel) {
         return helpers::pixel_blend_helper<pixel<ChannelTraits...>, false, ChannelTraits...>::blend(lhs, rhs, ratio, out_pixel);
     }
-    static constexpr gfx_result blend8(const Target& target, pixel<ChannelTraits...> lhs, pixel<ChannelTraits...> rhs, uint8_t ratio, pixel<ChannelTraits...>* out_pixel) {
+    static constexpr gfx_result blend8(const Target& /*target*/, pixel<ChannelTraits...> lhs, pixel<ChannelTraits...> rhs, uint8_t ratio, pixel<ChannelTraits...>* out_pixel) {
         return helpers::pixel_blend_helper<pixel<ChannelTraits...>, false, ChannelTraits...>::blend8(lhs, rhs, ratio, out_pixel);
     }
 };
@@ -527,11 +527,13 @@ struct pixel_blend_helper_pal<Target,true, ChannelTraits...> {
             return helpers::pixel_blend_helper<typename Target::pixel_type, true,ChannelTraits...>::blend(lhs, rhs, ratio, out_pixel);
         }
         mpx_t lpx,rpx;
-        gfx_result r;
-        pal->map(lhs,&lpx);
-        pal->map(rhs,&rpx);
+        gfx_result r = pal->map(lhs,&lpx);
+        if(r!=gfx_result::success) {return r;}
+        r=pal->map(rhs,&rpx);
+        if(r!=gfx_result::success) {return r;}
         mpx_t blended;
         r=helpers::pixel_blend_helper<mpx_t, false,ChannelTraits...>::blend(lpx, rpx, ratio, &blended);
+        if(r!=gfx_result::success) {return r;}
         return pal->nearest(blended,out_pixel);
     }
     // blends two pixels. ratio is between zero and 255. larger ratio numbers favor this pixel
@@ -553,8 +555,7 @@ struct pixel_blend_helper_pal<Target,true, ChannelTraits...> {
             return helpers::pixel_blend_helper<typename Target::pixel_type, true,ChannelTraits...>::blend8(lhs, rhs, ratio, out_pixel);
         }
         mpx_t lpx,rpx;
-        gfx_result r;
-        r=pal->map(lhs,&lpx);
+        gfx_result r=pal->map(lhs,&lpx);
         if(r!=gfx_result::success) {return r;}
         r=pal->map(rhs,&rpx);
         if(r!=gfx_result::success) {return r;}
@@ -628,7 +629,7 @@ struct pixel_premultiply_impl<PixelType, Count, ChannelTrait, ChannelTraits...> 
 };
 template <typename PixelType, int Count>
 struct pixel_premultiply_impl<PixelType, Count> {
-    constexpr static inline void premultiply_val(PixelType lhs, size_t amount, PixelType* out_pixel) {
+    constexpr static inline void premultiply_val(PixelType /*lhs*/, size_t /*amount*/, PixelType* /*out_pixel*/) {
     }
 };
 
@@ -654,7 +655,7 @@ struct pixel_unpremultiply_impl<PixelType, Count, ChannelTrait, ChannelTraits...
 };
 template <typename PixelType, int Count>
 struct pixel_unpremultiply_impl<PixelType, Count> {
-    constexpr static inline void unpremultiply_val(PixelType lhs, size_t amount, PixelType* out_pixel) {
+    constexpr static inline void unpremultiply_val(PixelType /*lhs*/, size_t /*amount*/, PixelType* /*out_pixel*/) {
     }
 };
 
@@ -938,14 +939,14 @@ struct pixel {
     constexpr inline pixel() : native_value(0) {
         helpers::pixel_init_impl<type, 0, ChannelTraits...>::init(*this);
     }
-    constexpr inline pixel(int_type native_value, bool dummy) : native_value(native_value) {
+    constexpr inline pixel(int_type native_value, bool /*dummy*/) : native_value(native_value) {
     }
     // initializes the pixel with a set of channel values
     constexpr inline pixel(typename ChannelTraits::int_type... values) : native_value(0) {
         helpers::pixel_init_impl<type, 0, ChannelTraits...>::init(*this, values...);
     }
     // initializes the pixel with a set of floating point values between 0 and 1.0
-    constexpr inline pixel(bool dummy, typename ChannelTraits::real_type... values) : native_value(0) {
+    constexpr inline pixel(bool /*dummy*/, typename ChannelTraits::real_type... values) : native_value(0) {
         helpers::pixel_init_impl<type, 0, ChannelTraits...>::initf(*this, values...);
     }
     // gets the pixel value in reverse endian form
@@ -1211,7 +1212,7 @@ struct pixel {
         constexpr const int index4 = channel_index_by_name<Name4>::value;
         channelr<index4>(value4);
         constexpr const int index5 = channel_index_by_name<Name5>::value;
-        channelr<index4>(value5);
+        channelr<index5>(value5);
     }
     // returns the difference between two pixels
     constexpr double difference(type rhs) const {

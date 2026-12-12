@@ -162,7 +162,7 @@ namespace gfx {
             return x1 == rhs.x1 && y1 == rhs.y1 && x2==rhs.x2 && y2==rhs.y2;
         }
         constexpr inline bool operator!=(const type& rhs) const {
-            return x1 != rhs.x1 || y1 != rhs.y1 || x2!=rhs.x2 && y2!=rhs.y2;
+            return !(*this == rhs);
         }
         // indicates the leftmost position
         constexpr inline T left() const {
@@ -606,6 +606,17 @@ namespace gfx {
         }
         pathx& scale_inplace(float scale) {
             return scale_inplace(scale,scale);
+        }
+        // casts to a path of the signed or unsigned counterpart type. a path
+        // doesn't own its points, so the result views the same points without
+        // copying them, and coordinates out of the target type's range wrap.
+        inline explicit operator pathx<bits::signedx_no_real<value_type>>() const {
+            using point_t = pointx<bits::signedx_no_real<value_type>>;
+            return pathx<bits::signedx_no_real<value_type>>(m_size, reinterpret_cast<point_t*>(m_points));
+        }
+        inline explicit operator pathx<bits::unsignedx<value_type>>() const {
+            using point_t = pointx<bits::unsignedx<value_type>>;
+            return pathx<bits::unsignedx<value_type>>(m_size, reinterpret_cast<point_t*>(m_points));
         }
     };
     // represents a point with 16-bit signed integer coordinates

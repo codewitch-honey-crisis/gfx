@@ -50,13 +50,13 @@ namespace gfx {
     namespace helpers {
         template<typename Source,bool HasPalette> struct sprite_from_helper {
             using type = sprite<typename Source::pixel_type>;
-            inline static type create_from(const Source& source,size16 size,void* buffer,void* mask_buffer)  {
+            inline static type create_from(const Source& /*source*/,size16 size,void* buffer,void* mask_buffer)  {
                 return type(size,buffer,mask_buffer);
             }
         };
         template<typename Source> struct sprite_from_helper<Source,true> {
             using type = sprite<typename Source::pixel_type, typename Source::palette_type>;
-            inline static type create_from(const Source& source,size16 size,void* buffer,void* mask_buffer)  {
+            inline static type create_from(const Source& source,size16 size,void* buffer,void* /*mask_buffer*/)  {
                 return type(size,buffer,source.palette());
             }
         };  

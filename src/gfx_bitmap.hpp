@@ -76,6 +76,35 @@ inline void bits_put_msb(uint8_t* p, unsigned o, unsigned bd, uint32_t v) {
     const uint32_t w = (bits_load_be(p, nb) & ~m) | (((v & vmask) << (32 - bd)) >> o);
     bits_store_be(p, nb, w);
 }
+// Bit field access for pixel_store: bd bits, MSB first, at bit o of p.
+// Specialized on width so the two-word form for pixels wider than 32 bits is
+// only compiled for those (it would otherwise be instantiated, unused, for
+// every pixel type, and MSVC warns about its shifts on narrow types: C4333).
+template <typename IntType, size_t BitDepth, bool Wide>
+struct pixel_store_bits {
+    GFX_FORCE_INLINE static IntType get(const uint8_t* p, unsigned o) {
+        return (IntType)bits_get_msb(p, o, (unsigned)BitDepth);
+    }
+    GFX_FORCE_INLINE static void put(uint8_t* p, unsigned o, IntType v) {
+        bits_put_msb(p, o, (unsigned)BitDepth, (uint32_t)v);
+    }
+};
+template <typename IntType, size_t BitDepth>
+struct pixel_store_bits<IntType, BitDepth, true> {
+    // > 32 bits and not byte aligned (very rare): two 32-bit halves
+    static constexpr const unsigned hib = (unsigned)(BitDepth - 32);
+    static IntType get(const uint8_t* p, unsigned o) {
+        const uint32_t hi = bits_get_msb(p, o, hib);
+        const size_t lpos = o + hib;
+        const uint32_t lo = bits_get_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32);
+        return (IntType)(((IntType)hi << 32) | lo);
+    }
+    static void put(uint8_t* p, unsigned o, IntType v) {
+        bits_put_msb(p, o, hib, (uint32_t)(v >> 32));
+        const size_t lpos = o + hib;
+        bits_put_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32, (uint32_t)v);
+    }
+};
 template <typename PixelType>
 struct pixel_store {
     using pixel_type = PixelType;
@@ -126,16 +155,7 @@ struct pixel_store {
         GFX_IF_CONSTEXPR(byte_aligned) {
             return read_aligned(p);
         }
-        const unsigned o = (unsigned)(bitpos & 7);
-        GFX_IF_CONSTEXPR(bit_depth <= 32) {
-            return from_value((int_type)bits_get_msb(p, o, (unsigned)(bit_depth <= 32 ? bit_depth : 32)));
-        }
-        // > 32 bits and not byte aligned (very rare). two 32-bit halves
-        const unsigned hib = (unsigned)(bit_depth > 32 ? bit_depth - 32 : 1);
-        const uint32_t hi = bits_get_msb(p, o, hib);
-        const size_t lpos = o + hib;
-        const uint32_t lo = bits_get_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32);
-        return from_value(int_type((int_type(hi) << 16 << 16) | lo));
+        return from_value(pixel_store_bits<int_type, bit_depth, (bit_depth > 32)>::get(p, (unsigned)(bitpos & 7)));
     }
     static void write(uint8_t* base, size_t bitpos, pixel_type px) {
         uint8_t* p = base + (bitpos >> 3);
@@ -143,16 +163,7 @@ struct pixel_store {
             write_aligned(p, px);
             return;
         }
-        const unsigned o = (unsigned)(bitpos & 7);
-        const int_type v = value(px);
-        GFX_IF_CONSTEXPR(bit_depth <= 32) {
-            bits_put_msb(p, o, (unsigned)(bit_depth <= 32 ? bit_depth : 32), (uint32_t)v);
-            return;
-        }
-        const unsigned hib = (unsigned)(bit_depth > 32 ? bit_depth - 32 : 1);
-        bits_put_msb(p, o, hib, (uint32_t)(v >> 16 >> 16));
-        const size_t lpos = o + hib;
-        bits_put_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32, (uint32_t)v);
+        pixel_store_bits<int_type, bit_depth, (bit_depth > 32)>::put(p, (unsigned)(bitpos & 7), value(px));
     }
 };
 // copies nbits bits from src (starting at bit so, 0..7) to dst (starting at

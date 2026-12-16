@@ -103,10 +103,10 @@ uint16_t xargb32p_to_gsc8(uint32_t pixel) {
     uint32_t r = (pixel >> 16) & 0xFF;
     uint32_t g = (pixel >> 8) & 0xFF;
     uint32_t b = (pixel >> 0) & 0xFF;
-    uint8_t v =255*((r * (1/255.f) * .299) +
-                (g * (1/255.f) * .587) +
-                (b * (1/255.f) * .114));
-    return v;
+    // integer Rec.601 luma. Matches the previous floating point (partly
+    // double precision) form for every input except pure white, which that
+    // form rounded down to 254.
+    return (uint16_t)((r * 299u + g * 587u + b * 114u) / 1000u);
 }
 uint32_t gsc_to_argb32p(uint8_t pixel) {
     uint32_t b = pixel;

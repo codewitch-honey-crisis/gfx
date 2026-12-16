@@ -1,24 +1,15 @@
-
 #include <gfx_tt_font.hpp>
-#define STB_RECT_PACK_IMPLEMENTATION
-#define STBRP_STATIC
-#define STBTT_STATIC
-#define STB_TRUETYPE_IMPLEMENTATION
-#define STBTT_HEAP_FACTOR_SIZE_32 50
-#define STBTT_HEAP_FACTOR_SIZE_128 20
-#define STBTT_HEAP_FACTOR_SIZE_DEFAULT 10
-#define STBTT_malloc(x, u) ((void)(u), malloc(x))
-#define STBTT_free(x, u) ((void)(u), free(x))
-/* for stream support */
-#define STBTT_STREAM_TYPE void*
-#define STBTT_STREAM_SEEK(s, x) do { gfx::stream* stm = (gfx::stream*)(s); stm->seek((long long)(x)); } while(0);
-#define STBTT_STREAM_READ(s, x, y) do {gfx::stream* stm = (gfx::stream*)(s);stm->read((uint8_t*)(x),(y));} while(0);
+// compiles the one copy of stb_truetype that GFX uses (see gfx_stb_truetype.h)
+#define GFX_STBTT_IMPLEMENTATION
+#include "gfx_stb_truetype.h"
 
 namespace gfx {
-
-
-#include "stb_rect_pack.h"
-#include "stb_truetype.h"
+// what m_info points to: the font info, and the read cache it reads through.
+// info must stay first: the rest of this file casts m_info to stbtt_fontinfo*.
+struct tt_font_info {
+    stbtt_fontinfo info;
+    stbtt_stream_cache cache;
+};
 
 tt_font::tt_font(stream& stream, float size, font_size_units units, bool initialize) : m_info(nullptr), m_stream(&stream),m_size(size),m_units(units) {
     if(initialize) {
@@ -72,14 +63,20 @@ gfx_result tt_font::initialize() {
     if(m_stream==nullptr) {
         return gfx_result::invalid_argument;
     }
-    stbtt_fontinfo* info = (stbtt_fontinfo* )STBTT_malloc(sizeof(stbtt_fontinfo),NULL);
-    if(info==nullptr) {
+    tt_font_info* fi = (tt_font_info*)STBTT_malloc(sizeof(tt_font_info),NULL);
+    if(fi==nullptr) {
         return gfx_result::out_of_memory;
     }
-    m_info = info;
-    if(!stbtt_InitFont(info,m_stream, stbtt_GetFontOffsetForIndex(m_stream, 0))) {
+    fi->cache.init(m_stream);
+    stbtt_fontinfo* info = &fi->info;
+    const int offset = stbtt_GetFontOffsetForIndex(&fi->cache, 0);
+    if(offset < 0 || !stbtt_InitFont(info,&fi->cache, offset)) {
+        // don't leave a half-initialized font behind: initialized() would
+        // report true and later calls would use it
+        STBTT_free(fi,NULL);
         return gfx_result::invalid_format;
     }
+    m_info = fi;
     // check if font  has kerning tables to use, else disable kerning automatically.
     if(stbtt_KernTableCheck(info) == 0) {
         m_kerning = false; // disable kerning if font has no tables. 

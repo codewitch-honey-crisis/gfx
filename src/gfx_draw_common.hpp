@@ -438,7 +438,7 @@ gfx_result sample_bicubic(const Source& source, const rect16& src_rect, float u,
         cubic_hermite(d0, d1, d2, d3, yfract), 0.0f, 1.0f));
 
     const size_t chiA = rgba_type::channel_index_by_name<channel_name::A>::value;
-    if constexpr (-1 < chiA) {
+    GFX_IF_CONSTEXPR(-1 < chiA) {
         d0 = cubic_hermite(cpx00.template channelr_unchecked<chiA>(),
                            cpx10.template channelr_unchecked<chiA>(),
                            cpx20.template channelr_unchecked<chiA>(),
@@ -469,8 +469,8 @@ gfx_result resample(TargetType& target) {
     size16 dim = target.dimensions();
     point16 pt;
     gfx_result r;
-    for (pt.y = 0; pt.y < dim.width; ++pt.y) {
-        for (pt.x = 0; pt.x < dim.height; ++pt.x) {
+    for (pt.y = 0; pt.y < dim.height; ++pt.y) {
+        for (pt.x = 0; pt.x < dim.width; ++pt.x) {
             typename TargetType::pixel_type px;
             r = target.point(pt, &px);
             if (gfx_result::success != r) {
@@ -505,6 +505,43 @@ static inline uint32_t pixel_byte_mul32(uint32_t x, uint32_t a) {
 }
 
 namespace helpers {
+// floor/ceil integer division for any sign of numerator and a nonzero divisor
+GFX_FORCE_INLINE int32_t aa_floor_div(int32_t n, int32_t d) {
+    int32_t q = n / d;
+    if ((n % d != 0) && ((n < 0) != (d < 0))) --q;
+    return q;
+}
+GFX_FORCE_INLINE int32_t aa_ceil_div(int32_t n, int32_t d) {
+    int32_t q = n / d;
+    if ((n % d != 0) && ((n < 0) == (d < 0))) ++q;
+    return q;
+}
+// Narrows [xs, xe] on scanline py to the pixels whose cross product with the
+// segment A + t*(dx,dy) satisfies |(px-ax)*dy - (py-ay)*dx| <= thresh. Every
+// pixel outside that range gets the "far" distance from the segment SDF
+// routines (body and caps alike), so skipping them changes nothing. Returns
+// false if no pixel on the row qualifies. The range is widened by one pixel on
+// each side as a guard; the per-pixel test still decides.
+GFX_FORCE_INLINE bool aa_seg_row_span(int32_t ax, int32_t ay, int32_t dx, int32_t dy,
+                                     int32_t py, int32_t thresh, int* xs, int* xe) {
+    const int32_t c = (py - ay) * dx;
+    int32_t lo, hi;
+    if (dy == 0) {
+        if (c > thresh || c < -thresh) return false;
+        return *xs <= *xe;
+    } else if (dy > 0) {
+        lo = aa_ceil_div(c - thresh, dy);
+        hi = aa_floor_div(c + thresh, dy);
+    } else {
+        lo = aa_ceil_div(c + thresh, dy);
+        hi = aa_floor_div(c - thresh, dy);
+    }
+    lo += ax - 1;
+    hi += ax + 1;
+    if (lo > *xs) *xs = (int)lo;
+    if (hi < *xe) *xe = (int)hi;
+    return *xs <= *xe;
+}
 
 // one empty tag type per fast path, plus a generic fallback tag
 struct aa_row_565 {};
@@ -560,8 +597,7 @@ gfx_result aa_row_impl(aa_row_565, Destination& destination, spoint16 location,
         const int run = (int)(span.length >> 1);     // pixels available in this span
         int k = 0;                                   // pixel index within this span
         for (; k < run && i < row_w; ++k, ++i) {
-            uint8_t a = cov != nullptr ? cov[i] : 255;
-            if (alpha < 255) a = a * alpha / 255;
+            uint8_t a = cov != nullptr ? (alpha < 255 ? (uint8_t)(cov[i] * alpha / 255) : cov[i]) : alpha;  // (255*alpha/255 == alpha)
             if (0 == a) continue;
             const int j = k << 1;                    // byte offset within THIS span
             if (a >= 255) {
@@ -626,8 +662,7 @@ gfx_result aa_row_impl(aa_row_rgb24, Destination& destination, spoint16 location
         const int run = (int)(span.length / 3);   // pixels available in this span
         int k = 0;                                // pixel index within this span
         for (; k < run && i < row_w; ++k, ++i) {
-            uint8_t a = cov!=nullptr?cov[i]:255;
-            if(alpha<255) a = a * alpha / 255;
+            uint8_t a = cov != nullptr ? (alpha < 255 ? (uint8_t)(cov[i] * alpha / 255) : cov[i]) : alpha;  // (255*alpha/255 == alpha)
             if (0 == a) continue;
             const int j = k * 3;
             uint32_t out;
@@ -636,7 +671,8 @@ gfx_result aa_row_impl(aa_row_rgb24, Destination& destination, spoint16 location
 #ifndef HTCW_GFX_NO_SWAP
                 const uint32_t bg = ((uint32_t)d[j] << 24) | ((uint32_t)d[j+1] << 16) | ((uint32_t)d[j+2] << 8);
 #else
-                const uint32_t bg = ((uint32_t)d[j] << 8) | ((uint32_t)d[j+1] << 16) | ((uint32_t)d[j+2] << 24);
+                // native rgb24 is R<<16|G<<8|B, stored little endian (B,G,R)
+                const uint32_t bg = (uint32_t)d[j] | ((uint32_t)d[j+1] << 8) | ((uint32_t)d[j+2] << 16);
 #endif
                 if (bg == cache_bg && (uint32_t)a == cache_a) {
                     out = cache_out;
@@ -648,7 +684,7 @@ gfx_result aa_row_impl(aa_row_rgb24, Destination& destination, spoint16 location
 #ifndef HTCW_GFX_NO_SWAP
             d[j] = (uint8_t)(out >> 24); d[j+1] = (uint8_t)(out >> 16); d[j+2] = (uint8_t)(out >> 8);
 #else
-            d[j] = (uint8_t)(out >> 8);  d[j+1] = (uint8_t)(out >> 16); d[j+2] = (uint8_t)(out >> 24);
+            d[j] = (uint8_t)out;  d[j+1] = (uint8_t)(out >> 8); d[j+2] = (uint8_t)(out >> 16);
 #endif
         }
         if (k == 0) ++i;   // no forward progress guard
@@ -683,8 +719,7 @@ gfx_result aa_row_impl(aa_row_rgba32, Destination& destination, spoint16 locatio
         const int run = (int)(span.length >> 2);   // pixels available in this span
         int k = 0;                                 // pixel index within this span
         for (; k < run && i < row_w; ++k, ++i) {
-            uint8_t a = cov!=nullptr?cov[i]:255;
-            if(alpha<255) a = a * alpha / 255;
+            uint8_t a = cov != nullptr ? (alpha < 255 ? (uint8_t)(cov[i] * alpha / 255) : cov[i]) : alpha;  // (255*alpha/255 == alpha)
             if (0 == a) continue;
             const int j = k << 2;
             uint32_t out;
@@ -729,8 +764,7 @@ gfx_result aa_row_impl(aa_row_generic, Destination& destination, spoint16 locati
     typename Destination::pixel_type cache_bg, cache_out;
     uint16_t cache_c8 = 256;  // impossible coverage here (c8 is always < 255)
     for (int i = 0; i < row_w; ++i) {
-        uint8_t c8 = cov!=nullptr?cov[i]:255;
-        if(alpha<255) c8 = c8 * alpha / 255;
+        uint8_t c8 = cov != nullptr ? (alpha < 255 ? (uint8_t)(cov[i] * alpha / 255) : cov[i]) : alpha;  // (255*alpha/255 == alpha)
         if (0 == c8) continue;
         const point16 p((uint16_t)(minx + i), (uint16_t)py);
         if (c8 < 255) {
@@ -772,8 +806,7 @@ gfx_result aa_row_impl(aa_row_indexed, Destination& destination, spoint16 locati
     typename Destination::pixel_type cache_bg, cache_out;
     uint16_t cache_c8 = 256;  // impossible coverage here (c8 is always < 255)
     for (int i = 0; i < row_w; ++i) {
-        uint8_t c8 = cov!=nullptr?cov[i]:255;
-        if(alpha<255) c8 = c8 * alpha / 255;
+        uint8_t c8 = cov != nullptr ? (alpha < 255 ? (uint8_t)(cov[i] * alpha / 255) : cov[i]) : alpha;  // (255*alpha/255 == alpha)
         if (0 == c8) continue;
         const point16 p((uint16_t)(minx + i), (uint16_t)py);
         if (c8 < 255) {

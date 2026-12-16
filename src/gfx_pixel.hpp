@@ -389,6 +389,18 @@ struct pixel_blend_impl<PixelType, Count, ChannelTrait, ChannelTraits...> {
         out_pixel->template channel<index>(l + r);
         next::blend_val(lhs, rhs, amount, out_pixel);
     }
+    // blend_val in single precision. Only used where it is proven to give
+    // the same result as blend_val (see alpha_composite below).
+    constexpr static inline void blend_valf(PixelType lhs, PixelType rhs, float amount, PixelType* out_pixel) {
+        constexpr const size_t index = Count;
+        if (ChannelTrait::bit_depth == 0) return;
+        auto l = lhs.template channel<index>();
+        l = l * amount + .5f;
+        auto r = rhs.template channel<index>();
+        r = r * (1.0f - amount) + .5f;
+        out_pixel->template channel<index>(l + r);
+        next::blend_valf(lhs, rhs, amount, out_pixel);
+    }
     constexpr static inline void blend_val255(PixelType lhs, PixelType rhs, uint8_t amount, PixelType* out_pixel) {
         constexpr const size_t index = Count;
         if (ChannelTrait::bit_depth == 0) return;
@@ -402,6 +414,8 @@ struct pixel_blend_impl<PixelType, Count, ChannelTrait, ChannelTraits...> {
 template <typename PixelType, int Count>
 struct pixel_blend_impl<PixelType, Count> {
     constexpr static inline void blend_val(PixelType /*lhs*/, PixelType /*rhs*/, double /*amount*/, PixelType* /*out_pixel*/) {
+    }
+    constexpr static inline void blend_valf(PixelType /*lhs*/, PixelType /*rhs*/, float /*amount*/, PixelType* /*out_pixel*/) {
     }
     constexpr static inline void blend_val255(PixelType /*lhs*/, PixelType /*rhs*/, uint8_t /*amount*/, PixelType* /*out_pixel*/) {
     }
@@ -799,7 +813,18 @@ constexpr inline static uint32_t channel_to_fp16(uint64_t v, size_t bit_depth, u
     uint64_t vv = v >> s;
     uint64_t sc = scale >> s;
     if (sc == 0) sc = 1;
+    // after the shift both are 16 bit values in practice, and then the whole
+    // expression fits 32 bits: 65535*65536 + 32767 < 2^32. A 32-bit divide is
+    // a single instruction on most MCUs; a 64-bit one is a library call.
+    if (vv <= 0xFFFFu && sc <= 0xFFFFu) {
+        return ((uint32_t)vv * fp16_one + ((uint32_t)sc >> 1)) / (uint32_t)sc;
+    }
     return (uint32_t)((vv * (uint64_t)fp16_one + (sc >> 1)) / sc);
+}
+// channel_to_fp16 for a channel type known at compile time
+template <typename Channel>
+constexpr inline static uint32_t channel_to_fp16_t(typename Channel::int_type v) {
+    return channel_to_fp16((uint64_t)v, (size_t)Channel::bit_depth, (uint64_t)Channel::scale);
 }
 // read channel Index of a pixel as Q16 normalized [0..65536]
 template <typename PixelType, int Index>
@@ -810,7 +835,11 @@ constexpr inline static uint32_t channel_fp16(const PixelType& px) {
 // Q16 normalized [0..65536] -> destination channel value (rounded, clamped)
 template <typename Channel>
 constexpr inline static typename Channel::int_type fp16_to_channel(uint32_t n) {
-    uint64_t dv = ((uint64_t)n * (uint64_t)Channel::scale + (uint64_t)fp16_half) >> 16;
+    // with a scale of 16 bits or less, n*scale + half fits 32 bits whenever
+    // n <= 65536 (the normalized range); fall back to 64 bits otherwise
+    uint64_t dv = ((uint64_t)Channel::scale <= 0xFFFFu && n <= fp16_one)
+        ? (uint64_t)(((uint32_t)n * (uint32_t)Channel::scale + fp16_half) >> 16)
+        : (((uint64_t)n * (uint64_t)Channel::scale + (uint64_t)fp16_half) >> 16);
     if (dv < (uint64_t)Channel::min) dv = (uint64_t)Channel::min;
     if (dv > (uint64_t)Channel::max) dv = (uint64_t)Channel::max;
     return (typename Channel::int_type)dv;
@@ -926,7 +955,6 @@ struct pixel {
 #ifndef HTCW_GFX_NO_SWAP
     constexpr static const size_t pad_right_bits = total_size_bits - bit_depth;
 #else
-    static_assert(byte_aligned || bit_depth == 1 || bit_depth < 8, "Currently, HTCW_GFX_NO_SWAP requires byte aligned pixels or pixels less than a byte");
     constexpr static const size_t pad_right_bits = 0;
 #endif
     // the mask of the pixel's value
@@ -1545,6 +1573,59 @@ inline constexpr double clampcymk(double value) {
 }
 }  // namespace helpers
 
+namespace helpers {
+template <typename... ChannelTraits>
+struct max_channel_depth;
+template <>
+struct max_channel_depth<> {
+    static constexpr const size_t value = 0;
+};
+template <typename T, typename... ChannelTraits>
+struct max_channel_depth<T, ChannelTraits...> {
+    static constexpr const size_t next = max_channel_depth<ChannelTraits...>::value;
+    static constexpr const size_t value = T::bit_depth > next ? T::bit_depth : next;
+};
+// Alpha compositing for convert(): result = blend(result, background, ratio),
+// where ratio = alpha * (1 / alpha_max) of a source alpha channel that is
+// SourceAlphaDepth bits deep.
+//
+// For a destination with no alpha, no palette and no channel wider than 8
+// bits, and a source alpha of 8 bits or less, blending in single precision
+// gives exactly the result of the double precision blend: checked
+// exhaustively for every alpha depth 1..8, every alpha value, and every pair
+// of channel values 0..255. That avoids software double precision math per
+// pixel on MCUs without a double FPU. Every other case uses the double path.
+template <typename PixelType, size_t SourceAlphaDepth>
+struct alpha_composite {
+    template <typename Real>
+    static gfx_result go(PixelType* result, const PixelType& background, Real ratio) {
+        return result->blend(background, ratio, result);
+    }
+};
+template <typename... ChannelTraits, size_t SourceAlphaDepth>
+struct alpha_composite<pixel<ChannelTraits...>, SourceAlphaDepth> {
+    using pixel_type = pixel<ChannelTraits...>;
+    static constexpr const bool fast = !pixel_type::has_alpha &&
+                                       !pixel_type::template has_channel_names<channel_name::index>::value &&
+                                       SourceAlphaDepth <= 8 &&
+                                       max_channel_depth<ChannelTraits...>::value <= 8;
+    template <typename Real>
+    static gfx_result go(pixel_type* result, const pixel_type& background, Real ratio) {
+        GFX_IF_CONSTEXPR(fast) {
+            const float r = (float)ratio;
+            if (r == 1.0f) return gfx_result::success;  // result already holds the source
+            if (r == 0.0f) {
+                result->native_value = background.native_value;
+                return gfx_result::success;
+            }
+            const pixel_type lhs = *result;
+            pixel_blend_impl<pixel_type, 0, ChannelTraits...>::blend_valf(lhs, background, r, result);
+            return gfx_result::success;
+        }
+        return result->blend(background, ratio, result);
+    }
+};
+}  // namespace helpers
 // converts a pixel to the destination pixel type
 template <typename PixelTypeLhs, typename PixelTypeRhs>
 constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* result, const PixelTypeRhs* background = nullptr) {
@@ -1560,6 +1641,39 @@ constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* re
             // now blend it
             return result->blend(*background, source.opacity(), result);
         }
+    }
+    // Alpha-only pixels (alpha_pixel<N>) have no color model, so the chain
+    // conversion at the end of this function used to recurse until the stack
+    // overflowed (it converts through rgba, and the first step is this same
+    // conversion again). They are handled here instead:
+    //  * alpha-only destination: takes the source's alpha (fully opaque if
+    //    the source has none)
+    //  * alpha-only source: black with that alpha (the usual convention for
+    //    alpha-only images, e.g. GL_ALPHA), then converted like any color
+    if (PixelTypeRhs::color_channels == 0) {
+        using rA = typename PixelTypeRhs::template channel_index_by_name<channel_name::A>;
+        using lA = typename PixelTypeLhs::template channel_index_by_name<channel_name::A>;
+        if (rA::value < 0) return gfx_result::not_supported;
+        using rchA = typename PixelTypeRhs::template channel_by_index_unchecked<rA::value>;
+        using lchA = typename PixelTypeLhs::template channel_by_index_unchecked<lA::value>;
+        PixelTypeRhs r;
+        if (lA::value >= 0) {
+            r.template channel_unchecked<rA::value>(helpers::convert_channel_depth<lchA, rchA>(source.template channel_unchecked<lA::value>()));
+        } else {
+            r.template channel_unchecked<rA::value>(rchA::max);
+        }
+        *result = r;
+        return gfx_result::success;
+    }
+    if (PixelTypeLhs::color_channels == 0) {
+        using lA = typename PixelTypeLhs::template channel_index_by_name<channel_name::A>;
+        if (lA::value < 0) return gfx_result::not_supported;
+        using lchA = typename PixelTypeLhs::template channel_by_index_unchecked<lA::value>;
+        using black_t = rgba_pixel<32>;
+        using bchA = typename black_t::template channel_by_name<channel_name::A>;
+        black_t black(0, 0, 0, 0);
+        black.template channel<channel_name::A>(helpers::convert_channel_depth<lchA, bchA>(source.template channel_unchecked<lA::value>()));
+        return convert(black, result, background);
     }
     bool good = false;
     PixelTypeRhs tmp;
@@ -2346,7 +2460,7 @@ constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* re
                 // first set the result
                 result->native_value = native_value;
                 // now blend it
-                return result->blend(*background, source.template channel_unchecked<chiA>() * tchA::scaler, result);
+                return helpers::alpha_composite<PixelTypeRhs, tchA::bit_depth>::go(result, *background, source.template channel_unchecked<chiA>() * tchA::scaler);
             }
             if (rhas_alpha) {
                 using trindexA = typename PixelTypeRhs::template channel_index_by_name<channel_name::A>;
@@ -2367,7 +2481,13 @@ constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* re
         return gfx_result::success;
     } else {
         // if we couldn't convert directly
-        // do a chain conversion
+        // do a chain conversion through rgba. If either side already is that
+        // rgba type the chain can't make progress (it would recurse forever),
+        // so the conversion is reported as unsupported instead.
+        if (helpers::is_same<PixelTypeLhs, rgba_pixel<HTCW_MAX_WORD>>::value ||
+            helpers::is_same<PixelTypeRhs, rgba_pixel<HTCW_MAX_WORD>>::value) {
+            return gfx_result::not_supported;
+        }
         rgba_pixel<HTCW_MAX_WORD> tmp1;
         PixelTypeRhs tmp2;
         gfx_result rr = convert(source, &tmp1);

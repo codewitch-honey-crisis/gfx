@@ -8,6 +8,23 @@
 #endif
 #endif
 //#define HTCW_GFX_NO_SWAP
+// language level detection. MSVC reports __cplusplus as 199711L unless
+// /Zc:__cplusplus is given, so _MSVC_LANG is checked as well.
+#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
+#define HTCW_GFX_HAS_CPP17 1
+// use where both branches are valid C++14; under C++17 the dead branch
+// is discarded at compile time
+#define GFX_IF_CONSTEXPR if constexpr
+#else
+#define GFX_IF_CONSTEXPR if
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GFX_FORCE_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define GFX_FORCE_INLINE inline __attribute__((always_inline))
+#else
+#define GFX_FORCE_INLINE inline
+#endif
 #ifdef HTCW_GFX_BIG_ENDIAN
     #define HTCW_BIG_ENDIAN
 #endif

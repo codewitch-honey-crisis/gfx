@@ -1,6 +1,25 @@
 #ifndef HTCW_GFX_MATH_HPP
 #define HTCW_GFX_MATH_HPP
 #include <stdint.h>
+#include <math.h>
+// GFX_HAS_FAST_SQRTF: the target computes sqrtf in hardware, inline.
+// Cortex-M4F/M7/M33 (and up) with an FPU: VSQRT.F32. x86 with SSE: SQRTSS.
+// Not enabled where sqrtf is a library call (Cortex-M0/M3, ESP32/ESP32-S3,
+// RISC-V without F): there the digit-by-digit loop is as fast or faster.
+// Define GFX_NO_FAST_SQRTF to turn it off.
+#if !defined(GFX_HAS_FAST_SQRTF) && !defined(GFX_NO_FAST_SQRTF)
+#if (defined(__ARM_FP) && (__ARM_FP & 4) && !defined(__SOFTFP__)) || \
+    defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#define GFX_HAS_FAST_SQRTF 1
+#endif
+#endif
+#if defined(GFX_HAS_FAST_SQRTF)
+#if defined(__GNUC__) || defined(__clang__)
+#define gfx_sqrtf(x) __builtin_sqrtf(x)
+#else
+#define gfx_sqrtf(x) sqrtf(x)
+#endif
+#endif
 /* Derived from LVGL:
 MIT licence
 Copyright (c) 2021 LVGL Kft
@@ -120,6 +139,32 @@ struct math {
     // v with v's value and the running remainder within uint32 (v up to ~2^31).
     template<unsigned Frac>
     static uint32_t sqrt_ft32(uint32_t v) {
+#if defined(GFX_HAS_FAST_SQRTF)
+        // Hardware single precision sqrt as an estimate, then corrected with
+        // exact integer math to the floor: r*r <= v*4^Frac < (r+1)^2. Gives the
+        // same result as the digit-by-digit loop below for every 32-bit v
+        // (checked exhaustively for Frac 0 and 8), in a few cycles instead of
+        // 16+Frac iterations. The 64-bit products are one UMULL on Cortex-M3+.
+        if (Frac <= 8) {  // compile-time constant
+            // Several callers compute v as a signed product that can wrap for
+            // far off-screen geometry. That is undefined behavior, and after
+            // inlining the optimizer may then widen v as if it were signed.
+            // The digit loop below never widens v so it is unaffected; this
+            // path does, so v is made opaque first: it is then just the 32-bit
+            // value it actually holds, as in the loop.
+#if defined(__GNUC__) || defined(__clang__)
+            __asm__("" : "+r"(v));
+#else
+            volatile uint32_t vv = v;
+            v = vv;
+#endif
+            const uint64_t t = (uint64_t)v << (2 * Frac);
+            uint64_t r = (uint64_t)(gfx_sqrtf((float)v) * (float)(1u << Frac));
+            while (r * r > t) --r;
+            while ((r + 1) * (r + 1) <= t) ++r;
+            return (uint32_t)r;
+        }
+#endif
         uint32_t rem = 0, root = 0;
         for (int i = (int)(16u + Frac) - 1; i >= 0; --i) {
             uint32_t two = (i >= (int)Frac) ? ((v >> (2 * (i - (int)Frac))) & 0x3u) : 0u;

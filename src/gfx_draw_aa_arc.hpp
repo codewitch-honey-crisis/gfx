@@ -139,6 +139,20 @@ class xdraw_aa_arc {
         return (ux_q8 * sn) / 32767 - (uy_q8 * cs) / 32767;
 #endif
     }
+#if GFX_AA_ARC_HAS64
+    // the numerator of plane_dist. trunc(n/32767) <= 0 <=> n < 32767, so the
+    // sign test needs no divide; plane_from_num() does the divide when the
+    // value itself is needed. (A 64-bit divide is a library call on 32-bit MCUs.)
+    static inline int64_t plane_num(int32_t ux_q8, int32_t uy_q8, int32_t sn, int32_t cs) {
+        return (int64_t)ux_q8 * sn - (int64_t)uy_q8 * cs;
+    }
+    static inline int32_t plane_from_num(int64_t n) {
+        // |n| < 2^31 covers every pixel within ~256px of the center, where a
+        // 32-bit divide gives the same truncated result
+        if (n > -2147483647LL && n < 2147483647LL) return (int32_t)n / 32767;
+        return (int32_t)(n / 32767);
+    }
+#endif
 
     template <typename Destination, typename PixelType>
     static gfx_result aa_arc_impl(Destination& destination, const srect16& rect, PixelType color, int16_t start_angle, int16_t end_angle, int16_t width, line_cap cap, mask_draw_cache* cache, const srect16* clip) {
@@ -240,62 +254,209 @@ class xdraw_aa_arc {
         convert_palette_to<Destination, rgba_pixel<32>>(destination, fgpx, &cfgpx);
         cfgpx.opacity8_inplace(255);
 
+        // ---- work skipping (output is unchanged) --------------------------
+        // Every branch below has sdf >= band - 3 (Q8): the round cap distance is
+        // measured from an endpoint whose radius is Rc to within the truncation
+        // of Psx/Psy, and the butt/square forms take a max with band/adr.
+        // Coverage is zero once sdf >= 128, so a pixel whose radial distance is
+        // more than 128+margin outside [R_in, R_out] needs no further work.
+        // Coverage is 255 in the body once band <= -128, which only depends on
+        // floor(sqrt(V)), and floor(sqrt(V)) >= k <=> V >= k*k exactly.
+        const int32_t margin_q8 = 8;
+        const int32_t R_in_q8 = Rc_q8 - hw_q8;
+        const uint32_t out_q8 = (uint32_t)(R_out_q8 + 128 + margin_q8);
+        const uint32_t V_zero_out = out_q8 * out_q8;            // V >= this: cov 0
+        const int32_t in_q8 = R_in_q8 - 128 - margin_q8;
+        const uint32_t V_zero_in = in_q8 > 0 ? (uint32_t)in_q8 * (uint32_t)in_q8 : 0u; // V < this: cov 0
+        // solid body: Rc-hw+128 <= dist <= Rc+hw-128
+        const int32_t slo = R_in_q8 + 128, shi = R_out_q8 - 128 + 1;
+        const bool has_solid = slo < shi;
+        const uint32_t V_solid_lo = has_solid ? (uint32_t)slo * (uint32_t)slo : 0u;
+        const uint32_t V_solid_hi = has_solid ? (uint32_t)shi * (uint32_t)shi : 0u; // exclusive
+
+        // The skipping logic reasons about the true squared distance, so it
+        // only runs when nothing can wrap: every pixel's V, and the skip
+        // thresholds, must fit 32 bits. Past the routine's documented size
+        // limit (S ~360) the original per-pixel loop runs instead, unchanged,
+        // so the output there is exactly what it always was.
+        bool fast_ok;
+        {
+            const int32_t lx = (2 * minx - cx2) << 7, rx = (2 * maxx - cx2) << 7;
+            const int32_t ty = (2 * miny - cy2) << 7, by = (2 * maxy - cy2) << 7;
+            const uint64_t ax = (uint64_t)(lx < 0 ? -lx : lx) > (uint64_t)(rx < 0 ? -rx : rx) ? (uint64_t)(lx < 0 ? -lx : lx) : (uint64_t)(rx < 0 ? -rx : rx);
+            const uint64_t ay = (uint64_t)(ty < 0 ? -ty : ty) > (uint64_t)(by < 0 ? -by : by) ? (uint64_t)(ty < 0 ? -ty : ty) : (uint64_t)(by < 0 ? -by : by);
+            const uint64_t ro = (uint64_t)(R_out_q8 + 128 + margin_q8);
+            fast_ok = (ax * ax + ay * ay) <= 0xFFFFFFFFull && ro * ro <= 0xFFFFFFFFull;
+        }
+        if (!fast_ok) {
+        for (int py = miny; py <= maxy; ++py) {
+                const int32_t uy_q8 = (2 * py - cy2) << 7;      // (py - cy) in Q8
+    
+                // pass 1: assemble this scanline's arc coverage into the cache buffer
+                for (int px = minx; px <= maxx; ++px) {
+                    const int32_t ux_q8 = (2 * px - cx2) << 7;  // (px - cx) in Q8
+    
+                    // radial distance from center, and the ring (body) SDF.
+                    const uint32_t V = rad_sq(ux_q8, uy_q8);
+                    const int32_t dist_q8 = (int32_t)(math::sqrt_ft32<8>(V) >> 8);
+                    const int32_t dr_q8  = dist_q8 - Rc_q8;
+                    const int32_t adr_q8 = dr_q8 < 0 ? -dr_q8 : dr_q8;   // |radial offset|
+                    const int32_t band   = adr_q8 - hw_q8;               // body SDF (Q8)
+    
+                    int32_t sdf_q8;
+                    if (full) {
+                        sdf_q8 = band;
+                    } else {
+                        // signed tangential distance past each end plane (>0 = outside)
+                        const int32_t os =  plane_dist(ux_q8, uy_q8, sin_s, cos_s);
+                        const int32_t oe = -plane_dist(ux_q8, uy_q8, sin_e, cos_e);
+                        // convex sweep = intersection of half-planes; reflex = union.
+                        const bool in_body = reflex ? (os <= 0 || oe <= 0) : (os <= 0 && oe <= 0);
+                        if (in_body) {
+                            sdf_q8 = band;
+                        } else {
+                            // end region: combine the cap(s) of whichever end(s) we're past.
+                            bool have = false; int32_t best = 0;
+                            if (os > 0) {
+                                int32_t cand;
+                                if (cap == line_cap::round) {
+                                    const int32_t gx = ux_q8 - Psx_q8, gy = uy_q8 - Psy_q8;
+                                    const uint32_t Vc = rad_sq_sat(gx, gy);
+                                    cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
+                                } else if (cap == line_cap::square) {
+                                    cand = (os > adr_q8 ? os : adr_q8) - hw_q8;
+                                } else { // butt
+                                    cand = os > band ? os : band;
+                                }
+                                best = cand; have = true;
+                            }
+                            if (oe > 0) {
+                                int32_t cand;
+                                if (cap == line_cap::round) {
+                                    const int32_t gx = ux_q8 - Pex_q8, gy = uy_q8 - Pey_q8;
+                                    const uint32_t Vc = rad_sq_sat(gx, gy);
+                                    cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
+                                } else if (cap == line_cap::square) {
+                                    cand = (oe > adr_q8 ? oe : adr_q8) - hw_q8;
+                                } else { // butt
+                                    cand = oe > band ? oe : band;
+                                }
+                                if (!have || cand < best) { best = cand; have = true; }
+                            }
+                            sdf_q8 = best; // 'have' is always true here (past at least one end)
+                        }
+                    }
+    
+                    const int32_t cov16 = half16 - (sdf_q8 << 8); // 0.5 - SDF, in 16.16
+                    uint32_t c8;
+                    if (cov16 <= 0) c8 = 0;
+                    else if (cov16 >= (1 << 16)) c8 = 255;        // solid part of the border
+                    else c8 = (uint32_t)(cov16 >> 8);             // 16.16 -> 0..255
+    
+                    cov[px - minx] = (uint8_t)((c8 * (uint32_t)opacity) / 255u);
+                }
+    
+                // pass 2: blend the covered pixels, each touched exactly once
+                aa_rasterize_row(destination,{(int16_t)minx,(int16_t)py},cov,row_w,fgpx);
+            }
+            return gfx_result::success;
+        }
+
         for (int py = miny; py <= maxy; ++py) {
             const int32_t uy_q8 = (2 * py - cy2) << 7;      // (py - cy) in Q8
+            const uint32_t auy = (uint32_t)(uy_q8 < 0 ? -uy_q8 : uy_q8);
+            const uint32_t uy2 = auy * auy;
+            // whole row outside the ring
+            if (uy2 >= V_zero_out) continue;
+            // the columns that can have coverage: |ux| < sqrt(V_zero_out - uy2)
+            const int32_t xo = (int32_t)math::sqrt_ft32<0>(V_zero_out - uy2) + 1; // Q8
+            int xlo = ((cx2 - (xo >> 7) - 2) >> 1);
+            int xhi = ((cx2 + (xo >> 7) + 2) >> 1) + 1;
+            if (xlo < minx) xlo = minx;
+            if (xhi > maxx) xhi = maxx;
+            if (xlo > xhi) continue;
 
             // pass 1: assemble this scanline's arc coverage into the cache buffer
-            for (int px = minx; px <= maxx; ++px) {
+            for (int px = xlo; px <= xhi; ++px) {
                 const int32_t ux_q8 = (2 * px - cx2) << 7;  // (px - cx) in Q8
 
-                // radial distance from center, and the ring (body) SDF.
                 const uint32_t V = rad_sq(ux_q8, uy_q8);
+                if (V >= V_zero_out || V < V_zero_in) {
+                    cov[px - minx] = 0;
+                    continue;
+                }
+                const bool solid_r = has_solid && V >= V_solid_lo && V < V_solid_hi;
+                if (solid_r && full) {
+                    cov[px - minx] = opacity;   // (255 * opacity) / 255
+                    continue;
+                }
+                int32_t os = 0, oe = 0;
+                bool in_body = true;
+                if (!full) {
+                    // signed tangential distance past each end plane (>0 = outside)
+#if GFX_AA_ARC_HAS64
+                    // os = trunc(ns/32767), oe = -trunc(ne/32767). Only the
+                    // signs are needed unless the pixel is past an end.
+                    const int64_t ns = plane_num(ux_q8, uy_q8, sin_s, cos_s);
+                    const int64_t ne = plane_num(ux_q8, uy_q8, sin_e, cos_e);
+                    const bool s_in = ns < 32767;    // os <= 0
+                    const bool e_in = ne > -32767;   // oe <= 0
+                    in_body = reflex ? (s_in || e_in) : (s_in && e_in);
+                    if (!in_body) {
+                        os =  plane_from_num(ns);
+                        oe = -plane_from_num(ne);
+                    }
+#else
+                    os =  plane_dist(ux_q8, uy_q8, sin_s, cos_s);
+                    oe = -plane_dist(ux_q8, uy_q8, sin_e, cos_e);
+                    // convex sweep = intersection of half-planes; reflex = union.
+                    in_body = reflex ? (os <= 0 || oe <= 0) : (os <= 0 && oe <= 0);
+#endif
+                    if (in_body && solid_r) {
+                        cov[px - minx] = opacity;
+                        continue;
+                    }
+                }
+
+                // radial distance from center, and the ring (body) SDF.
                 const int32_t dist_q8 = (int32_t)(math::sqrt_ft32<8>(V) >> 8);
                 const int32_t dr_q8  = dist_q8 - Rc_q8;
                 const int32_t adr_q8 = dr_q8 < 0 ? -dr_q8 : dr_q8;   // |radial offset|
                 const int32_t band   = adr_q8 - hw_q8;               // body SDF (Q8)
 
                 int32_t sdf_q8;
-                if (full) {
+                if (in_body) {
                     sdf_q8 = band;
                 } else {
-                    // signed tangential distance past each end plane (>0 = outside)
-                    const int32_t os =  plane_dist(ux_q8, uy_q8, sin_s, cos_s);
-                    const int32_t oe = -plane_dist(ux_q8, uy_q8, sin_e, cos_e);
-                    // convex sweep = intersection of half-planes; reflex = union.
-                    const bool in_body = reflex ? (os <= 0 || oe <= 0) : (os <= 0 && oe <= 0);
-                    if (in_body) {
-                        sdf_q8 = band;
-                    } else {
-                        // end region: combine the cap(s) of whichever end(s) we're past.
-                        bool have = false; int32_t best = 0;
-                        if (os > 0) {
-                            int32_t cand;
-                            if (cap == line_cap::round) {
-                                const int32_t gx = ux_q8 - Psx_q8, gy = uy_q8 - Psy_q8;
-                                const uint32_t Vc = rad_sq_sat(gx, gy);
-                                cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
-                            } else if (cap == line_cap::square) {
-                                cand = (os > adr_q8 ? os : adr_q8) - hw_q8;
-                            } else { // butt
-                                cand = os > band ? os : band;
-                            }
-                            best = cand; have = true;
+                    // end region: combine the cap(s) of whichever end(s) we're past.
+                    bool have = false; int32_t best = 0;
+                    if (os > 0) {
+                        int32_t cand;
+                        if (cap == line_cap::round) {
+                            const int32_t gx = ux_q8 - Psx_q8, gy = uy_q8 - Psy_q8;
+                            const uint32_t Vc = rad_sq_sat(gx, gy);
+                            cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
+                        } else if (cap == line_cap::square) {
+                            cand = (os > adr_q8 ? os : adr_q8) - hw_q8;
+                        } else { // butt
+                            cand = os > band ? os : band;
                         }
-                        if (oe > 0) {
-                            int32_t cand;
-                            if (cap == line_cap::round) {
-                                const int32_t gx = ux_q8 - Pex_q8, gy = uy_q8 - Pey_q8;
-                                const uint32_t Vc = rad_sq_sat(gx, gy);
-                                cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
-                            } else if (cap == line_cap::square) {
-                                cand = (oe > adr_q8 ? oe : adr_q8) - hw_q8;
-                            } else { // butt
-                                cand = oe > band ? oe : band;
-                            }
-                            if (!have || cand < best) { best = cand; have = true; }
-                        }
-                        sdf_q8 = best; // 'have' is always true here (past at least one end)
+                        best = cand; have = true;
                     }
+                    if (oe > 0) {
+                        int32_t cand;
+                        if (cap == line_cap::round) {
+                            const int32_t gx = ux_q8 - Pex_q8, gy = uy_q8 - Pey_q8;
+                            const uint32_t Vc = rad_sq_sat(gx, gy);
+                            cand = (int32_t)(math::sqrt_ft32<8>(Vc) >> 8) - hw_q8;
+                        } else if (cap == line_cap::square) {
+                            cand = (oe > adr_q8 ? oe : adr_q8) - hw_q8;
+                        } else { // butt
+                            cand = oe > band ? oe : band;
+                        }
+                        if (!have || cand < best) { best = cand; have = true; }
+                    }
+                    sdf_q8 = best; // 'have' is always true here (past at least one end)
                 }
 
                 const int32_t cov16 = half16 - (sdf_q8 << 8); // 0.5 - SDF, in 16.16
@@ -308,7 +469,7 @@ class xdraw_aa_arc {
             }
 
             // pass 2: blend the covered pixels, each touched exactly once
-            aa_rasterize_row(destination,{(int16_t)minx,(int16_t)py},cov,row_w,fgpx);
+            aa_rasterize_row(destination,{(int16_t)xlo,(int16_t)py},cov + (xlo - minx),(size_t)(xhi - xlo + 1),fgpx);
         }
         return gfx_result::success;
     }

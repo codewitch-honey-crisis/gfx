@@ -482,6 +482,13 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
     }
     composition_function_t func = composition_solid_table[((int)op)];
     uint32_t buffer[BUFFER_SIZE];
+    // A fully covered span of an opaque color drawn with source-over, or any
+    // color drawn with source, comes out as exactly 'solid' whatever was there
+    // (BYTE_MUL(x, 0) == 0), so it needs no read, no blend, and only one
+    // conversion to the target format for the whole call.
+    const bool solid_replaces =
+        (op == PLUTOVG_OPERATOR_SRC) ||
+        (op == PLUTOVG_OPERATOR_SRC_OVER && plutovg_alpha(solid) == 255);
 
     // Process each span from the span buffer
     int count = span_buffer->spans.size;
@@ -491,6 +498,18 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
             while (count--) {
                 int length = spans->len;
                 int x = spans->x;
+                if (solid_replaces && spans->coverage == 255 && length > 0) {
+                    // one rectangle fill for the whole run instead of one per pixel
+                    if (params.canvas->write_callback != nullptr) {
+                        ::gfx::vector_pixel px(solid, true);
+                        params.canvas->write_callback(
+                            ::gfx::rect16(x + offset_x, spans->y + offset_y,
+                                          x + offset_x + length - 1, spans->y + offset_y),
+                            px, params.canvas->callback_state);
+                    }
+                    ++spans;
+                    continue;
+                }
                 while (length) {
                     int l = plutovg_min(length, BUFFER_SIZE);
                     params.length = l;
@@ -551,11 +570,39 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                 ++spans;
             }
             break;
-        case MODE_DIRECT:
+        case MODE_DIRECT: {
+            // bytes per pixel of the target, and 'solid' in the target's format
+            const size_t pw = direct->pixel_width();
+            uint8_t solid_px[8] = {0};
+            if (solid_replaces && pw > 0 && pw <= sizeof(solid_px)) {
+                on_write(solid_px, &solid, 1);
+            }
             while (count--) {
                 
                 int length = spans->len;
                 int x = spans->x;
+                if (solid_replaces && spans->coverage == 255 && pw > 0 && pw <= sizeof(solid_px)) {
+                    const ::gfx::gfx_span s =
+                        direct->span(::gfx::point16(x + offset_x, spans->y + offset_y));
+                    if (s.data != nullptr) {
+                        size_t n = s.length / pw;
+                        if (n > (size_t)length) n = (size_t)length;
+                        uint8_t* d = s.data;
+                        if (pw == 2) {
+                            uint16_t v; memcpy(&v, solid_px, 2);
+                            for (size_t i = 0; i < n; ++i, d += 2) memcpy(d, &v, 2);
+                        } else if (pw == 4) {
+                            uint32_t v; memcpy(&v, solid_px, 4);
+                            for (size_t i = 0; i < n; ++i, d += 4) memcpy(d, &v, 4);
+                        } else if (pw == 1) {
+                            memset(d, solid_px[0], n);
+                        } else {
+                            for (size_t i = 0; i < n; ++i, d += pw) memcpy(d, solid_px, pw);
+                        }
+                    }
+                    ++spans;
+                    continue;
+                }
                 while (length) {
                     int l = plutovg_min(length, BUFFER_SIZE);
                     params.length = l;
@@ -568,7 +615,9 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                     // into buffer
                     const ::gfx::gfx_cspan cs =
                         direct->cspan(::gfx::point16(params.x, params.y));
-                    size_t ll = params.length>cs.length?cs.length:params.length;
+                    // cs.length is in bytes
+                    const size_t cs_px = pw ? cs.length / pw : cs.length;
+                    size_t ll = params.length>cs_px?cs_px:params.length;
                     if (cs.cdata != nullptr) {
 
                         on_read(buffer, cs.cdata, ll);
@@ -579,7 +628,8 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                         // Write the modified buffer back to the target
                         ::gfx::gfx_span s =
                             direct->span(::gfx::point16(params.x, params.y));
-                        ll=ll>s.length?s.length:ll;
+                        const size_t s_px = pw ? s.length / pw : s.length;
+                        ll=ll>s_px?s_px:ll;
                         if (s.data != nullptr) {
                             on_write(s.data, buffer, ll);
                         }
@@ -592,6 +642,7 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                 ++spans;
             }
             break;
+        }
     }
 }
 
@@ -1414,8 +1465,8 @@ static void blend_transformed_tiled_argb(
         // params.dest = target;
         // const uint32_t* image_bits = (const uint32_t*)texture->data;
 
-        const float cx = spans->x + 0.5;
-        const float cy = spans->y + 0.5;
+        const float cx = spans->x + 0.5f;
+        const float cy = spans->y + 0.5f;
 
         int x = (int)((texture->matrix.c * cy + texture->matrix.a * cx +
                        texture->matrix.e) *

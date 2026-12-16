@@ -166,7 +166,7 @@ class xdraw_icon {
                 }
             }
             if(!invert) {
-                if constexpr(Source::pixel_type::bit_depth==8 && Source::caps::blt_spans && Destination::caps::blt_spans) {
+                GFX_IF_CONSTEXPR(Source::pixel_type::bit_depth==8 && Source::caps::blt_spans && Destination::caps::blt_spans) {
                     // fast 8-bit blends
                     for (int y = 0; y < h; ++y) {    
                         point16 spt(srcr.x1, srcr.y1 + y);

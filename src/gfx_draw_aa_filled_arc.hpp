@@ -122,6 +122,20 @@ class xdraw_aa_filled_arc {
         return (ux_q8 * sn) / 32767 - (uy_q8 * cs) / 32767;
 #endif
     }
+    // plane_dist clamped to [-128, 128]. Coverage only depends on the SDF in
+    // that range, so values beyond it are equivalent; this lets the 64-bit
+    // divide be skipped for every pixel more than half a pixel from the plane.
+    static inline int32_t plane_clamped(int32_t ux_q8, int32_t uy_q8, int32_t sn, int32_t cs) {
+#if GFX_FILLED_ARC_HAS64
+        const int64_t n = (int64_t)ux_q8 * sn - (int64_t)uy_q8 * cs;
+        if (n >= 128LL * 32767) return 128;
+        if (n <= -128LL * 32767) return -128;
+        return (int32_t)n / 32767;   // |n| < 2^23: 32-bit divide, same truncation
+#else
+        const int32_t d = plane_dist(ux_q8, uy_q8, sn, cs);
+        return d > 128 ? 128 : (d < -128 ? -128 : d);
+#endif
+    }
 
     template <typename Destination, typename PixelType>
     static gfx_result aa_filled_arc_impl(Destination& destination, const srect16& rect, PixelType color, int16_t start_angle, int16_t end_angle, mask_draw_cache* cache, const srect16* clip) {
@@ -189,6 +203,8 @@ class xdraw_aa_filled_arc {
         const int32_t axmax = (lx<0?-lx:lx) > (rx<0?-rx:rx) ? (lx<0?-lx:lx) : (rx<0?-rx:rx);
         const int32_t aymax = (ty<0?-ty:ty) > (by<0?-by:by) ? (ty<0?-ty:ty) : (by<0?-by:by);
         const bool need64 = ((uint64_t)axmax*axmax + (uint64_t)aymax*aymax) > 0xFFFFFFFFu;
+#else
+        const bool need64 = false;
 #endif
         // per-scanline coverage buffer (caller cache, or a routine-local RAII one)
         mask_draw_cache local;
@@ -206,6 +222,58 @@ class xdraw_aa_filled_arc {
         convert_palette_to<Destination, rgba_pixel<32>>(destination, fgpx, &cfgpx);
         cfgpx.opacity8_inplace(255);
 
+        // ---- fast path (output is unchanged) -------------------------------
+        // With sdf = max(body, ends) and coverage depending only on sdf clamped
+        // to [-128, 128]:
+        //  * V >= (R+128)^2  <=> floor(sqrt(V)) >= R+128 => body >= 128: cov 0
+        //  * V <  (R-127)^2  <=> floor(sqrt(V)) <= R-128 => body <= -128, so
+        //    the result is just the clamped 'ends' term: no sqrt needed.
+        //  * the end plane values only matter clamped to [-128, 128], so the
+        //    divide is skipped when the numerator is already beyond that.
+        // Only the thin rim (about one pixel per edge per row) takes a sqrt.
+        if (!need64 && (uint64_t)(R_q8 + 128) * (uint64_t)(R_q8 + 128) <= 0xFFFFFFFFu) {
+            const uint32_t V_zero = (uint32_t)(R_q8 + 128) * (uint32_t)(R_q8 + 128);
+            const int32_t rin = R_q8 - 127;
+            const uint32_t V_core = rin > 0 ? (uint32_t)rin * (uint32_t)rin : 0u;
+            for (int py = miny; py <= maxy; ++py) {
+                const int32_t uy_q8 = (2 * py - cy2) << 7;
+                const uint32_t auy = (uint32_t)(uy_q8 < 0 ? -uy_q8 : uy_q8);
+                const uint32_t uy2 = auy * auy;
+                if (uy2 >= V_zero) continue;
+                const int32_t xo = (int32_t)math::sqrt_ft32<0>(V_zero - uy2) + 1;
+                int xlo = ((cx2 - (xo >> 7) - 2) >> 1);
+                int xhi = ((cx2 + (xo >> 7) + 2) >> 1) + 1;
+                if (xlo < minx) xlo = minx;
+                if (xhi > maxx) xhi = maxx;
+                if (xlo > xhi) continue;
+                for (int px = xlo; px <= xhi; ++px) {
+                    const int32_t ux_q8 = (2 * px - cx2) << 7;
+                    const uint32_t V = (uint32_t)rad_sq(ux_q8, uy_q8);
+                    if (V >= V_zero) { cov[px - minx] = 0; continue; }
+                    int32_t ends = -128;
+                    if (!full) {
+                        const int32_t os =  plane_clamped(ux_q8, uy_q8, sin_s, cos_s);
+                        const int32_t oe = -plane_clamped(ux_q8, uy_q8, sin_e, cos_e);
+                        ends = reflex ? (os < oe ? os : oe) : (os > oe ? os : oe);
+                    }
+                    int32_t sdf_q8;
+                    if (V < V_core) {
+                        sdf_q8 = ends;          // body <= -128
+                    } else {
+                        const int32_t body = (int32_t)(math::sqrt_ft32<8>(V) >> 8) - R_q8;
+                        sdf_q8 = body > ends ? body : ends;
+                    }
+                    const int32_t cov16 = half16 - (sdf_q8 << 8);
+                    uint32_t c8;
+                    if (cov16 <= 0) c8 = 0;
+                    else if (cov16 >= (1 << 16)) c8 = 255;
+                    else c8 = (uint32_t)(cov16 >> 8);
+                    cov[px - minx] = (uint8_t)c8;
+                }
+                aa_rasterize_row(destination, {(int16_t)xlo, (int16_t)py}, cov + (xlo - minx), (size_t)(xhi - xlo + 1), fgpx, opacity);
+            }
+            return gfx_result::success;
+        }
         for (int py = miny; py <= maxy; ++py) {
             const int32_t uy_q8 = (2 * py - cy2) << 7;      // (py - cy) in Q8
 
@@ -221,10 +289,13 @@ class xdraw_aa_filled_arc {
 
                 // radial distance from center, and the disc (body) SDF.
                 uint32_t root;
+#if GFX_FILLED_ARC_HAS64
                 if(need64) {
                     const uint64_t V = rad_sq(ux_q8, uy_q8);
                     root = (uint32_t)math::sqrt_ft64<8>(V);   // slow path: far corners only
-                } else {
+                } else
+#endif
+                {
                     const uint32_t V = rad_sq(ux_q8, uy_q8);
                     root = (uint32_t)math::sqrt_ft32<8>(V);   // slow path: far corners only
                 }

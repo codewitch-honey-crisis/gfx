@@ -62,10 +62,21 @@ class xdraw_bitmap {
         }
         return gfx_result::success;
     }
+    // Both blenders below: per pixel math is unchanged; the loops walk running
+    // pointers with a single count per span (the old form re-tested two
+    // bounds and re-derived both offsets for every pixel, which dominated
+    // when most source pixels are transparent, as in an overlay).
+#ifndef HTCW_GFX_NO_SWAP
+    // stored rgba8888 bytes: R,G,B,A
+    static constexpr const int k_rgba_r = 0, k_rgba_g = 1, k_rgba_b = 2, k_rgba_a = 3;
+#else
+    // stored rgba8888 bytes (native little endian): A,B,G,R
+    static constexpr const int k_rgba_r = 3, k_rgba_g = 2, k_rgba_b = 1, k_rgba_a = 0;
+#endif
     template <typename Destination, typename Source>
     static gfx_result blend_rgba8888_to_rgb565(Destination& destination, spoint16 location,
                                                const Source source, spoint16 source_location, size_t width) {
-        gfx_cspan src_span = source.cspan((point16)source_location);
+        gfx_cspan src_span = helpers::get_span<Source, Source::caps::blt_spans>::cspan(source, (point16)source_location);
         const uint8_t* src = src_span.cdata;
         if (src == nullptr) return gfx_result::success;
         const int16_t minx = location.x, py = location.y;
@@ -73,44 +84,44 @@ class xdraw_bitmap {
 
         int i = 0;
         while (i < row_w) {
-            gfx_span span = destination.span(point16((int16_t)(minx + i), py));
+            gfx_span span = helpers::get_span<Destination, Destination::caps::blt_spans>::span(destination, point16((int16_t)(minx + i), py));
             if (span.length == 0 || span.data == nullptr) {
                 ++i;  // column outside bitmap: skip src[i] too
                 continue;
             }
-            uint8_t* d = span.data;
             const int run = (int)(span.length >> 1);  // dest pixels available in this span
-            int k = 0;                                // pixel index within this span
-            for (; k < run && i < row_w; ++k, ++i) {
-                const uint8_t* s = src + ((size_t)i << 2);  // 4 bytes per RGBA pixel
-#ifndef HTCW_GFX_NO_SWAP
-                const uint8_t sr = s[0], sg = s[1], sb = s[2], sa = s[3];
-#else
-                const uint8_t sa = s[0], sb = s[1], sg = s[2], sr = s[3];
-#endif
+            const int n = run < (row_w - i) ? run : (row_w - i);
+            if (n <= 0) {
+                ++i;  // no forward progress guard
+                continue;
+            }
+            uint8_t* d = span.data;
+            const uint8_t* s = src + ((size_t)i << 2);  // 4 bytes per RGBA pixel
+            const uint8_t* const s_end = s + ((size_t)n << 2);
+            for (; s != s_end; s += 4, d += 2) {
+                const uint8_t sa = s[k_rgba_a];
                 if (sa == 0) continue;
+                const uint8_t sr = s[k_rgba_r], sg = s[k_rgba_g], sb = s[k_rgba_b];
 
                 // pack source 8:8:8 -> 5:6:5
                 const uint16_t fg = (uint16_t)(((uint16_t)(sr & 0xF8) << 8) |
                                                ((uint16_t)(sg & 0xFC) << 3) |
                                                ((uint16_t)(sb) >> 3));
-
-                const int j = k << 1;  // byte offset within THIS span
                 if (sa >= 255) {
 #ifndef HTCW_GFX_NO_SWAP
-                    d[j] = (uint8_t)(fg >> 8);
-                    d[j + 1] = (uint8_t)fg;
+                    d[0] = (uint8_t)(fg >> 8);
+                    d[1] = (uint8_t)fg;
 #else
-                    d[j] = (uint8_t)fg;
-                    d[j + 1] = (uint8_t)(fg >> 8);
+                    d[0] = (uint8_t)fg;
+                    d[1] = (uint8_t)(fg >> 8);
 #endif
                     continue;
                 }
 
 #ifndef HTCW_GFX_NO_SWAP
-                const uint16_t bg = ((uint16_t)d[j] << 8) | (uint16_t)d[j + 1];
+                const uint16_t bg = ((uint16_t)d[0] << 8) | (uint16_t)d[1];
 #else
-                const uint16_t bg = (uint16_t)d[j] | ((uint16_t)d[j + 1] << 8);
+                const uint16_t bg = (uint16_t)d[0] | ((uint16_t)d[1] << 8);
 #endif
                 uint32_t a5 = (uint32_t)(sa + 4) >> 3;
                 if (a5 > 31) a5 = 31;
@@ -121,21 +132,21 @@ class xdraw_bitmap {
                 const uint16_t out = (uint16_t)((bl & 0xFFFF) | (bl >> 16));
 
 #ifndef HTCW_GFX_NO_SWAP
-                d[j] = (uint8_t)(out >> 8);
-                d[j + 1] = (uint8_t)out;
+                d[0] = (uint8_t)(out >> 8);
+                d[1] = (uint8_t)out;
 #else
-                d[j] = (uint8_t)out;
-                d[j + 1] = (uint8_t)(out >> 8);
+                d[0] = (uint8_t)out;
+                d[1] = (uint8_t)(out >> 8);
 #endif
             }
-            if (k == 0) ++i;  // no forward progress guard
+            i += n;
         }
         return gfx_result::success;
     }
     template <typename Destination, typename Source>
     static gfx_result blend_rgba8888_to_rgb888(Destination& destination, spoint16 location,
                                                const Source source, spoint16 source_location, size_t width) {
-        gfx_cspan src_span = source.cspan((point16)source_location);
+        gfx_cspan src_span = helpers::get_span<Source, Source::caps::blt_spans>::cspan(source, (point16)source_location);
         const uint8_t* src = src_span.cdata;
         if (src == nullptr) return gfx_result::success;
         const int16_t minx = location.x, py = location.y;
@@ -151,61 +162,42 @@ class xdraw_bitmap {
             u = (u + (u >> 8)) >> 8;                   // == round((t+65280)/255)
             return (uint8_t)((int)bg + (int)u - 256);
         };
-
+#ifndef HTCW_GFX_NO_SWAP
+        static constexpr const int dr_i = 0, dg_i = 1, db_i = 2;  // stored R,G,B
+#else
+        static constexpr const int dr_i = 2, dg_i = 1, db_i = 0;  // stored B,G,R
+#endif
         int i = 0;
         while (i < row_w) {
-            gfx_span span = destination.span(point16((int16_t)(minx + i), py));
+            gfx_span span = helpers::get_span<Destination, Destination::caps::blt_spans>::span(destination, point16((int16_t)(minx + i), py));
             if (span.length == 0 || span.data == nullptr) {
                 ++i;  // column outside bitmap: skip src[i] too
                 continue;
             }
-            uint8_t* d = span.data;
             const int run = (int)(span.length / 3);  // dest pixels available (3 bytes each)
-            int k = 0;                               // pixel index within this span
-            for (; k < run && i < row_w; ++k, ++i) {
-                const uint8_t* s = src + ((size_t)i << 2);  // 4 bytes per RGBA pixel
-#ifndef HTCW_GFX_NO_SWAP
-                const uint8_t sr = s[0], sg = s[1], sb = s[2], sa = s[3];
-#else
-                const uint8_t sa = s[0], sb = s[1], sg = s[2], sr = s[3];
-#endif
+            const int n = run < (row_w - i) ? run : (row_w - i);
+            if (n <= 0) {
+                ++i;  // no forward progress guard
+                continue;
+            }
+            uint8_t* d = span.data;
+            const uint8_t* s = src + ((size_t)i << 2);  // 4 bytes per RGBA pixel
+            const uint8_t* const s_end = s + ((size_t)n << 2);
+            for (; s != s_end; s += 4, d += 3) {
+                const uint8_t sa = s[k_rgba_a];
                 if (sa == 0) continue;
-
-                const int j = k * 3;  // byte offset within THIS span
-
+                const uint8_t sr = s[k_rgba_r], sg = s[k_rgba_g], sb = s[k_rgba_b];
                 if (sa >= 255) {  // fully opaque: copy source RGB
-#ifndef HTCW_GFX_NO_SWAP
-                    d[j] = sr;
-                    d[j + 1] = sg;
-                    d[j + 2] = sb;
-#else
-                    d[j] = sb;
-                    d[j + 1] = sg;
-                    d[j + 2] = sr;
-#endif
+                    d[dr_i] = sr;
+                    d[dg_i] = sg;
+                    d[db_i] = sb;
                     continue;
                 }
-
-#ifndef HTCW_GFX_NO_SWAP
-                const uint8_t dr = d[j], dg = d[j + 1], db = d[j + 2];
-#else
-                const uint8_t db = d[j], dg = d[j + 1], dr = d[j + 2];
-#endif
-                const uint8_t orr = lerp8(sr, dr, sa);
-                const uint8_t og = lerp8(sg, dg, sa);
-                const uint8_t ob = lerp8(sb, db, sa);
-
-#ifndef HTCW_GFX_NO_SWAP
-                d[j] = orr;
-                d[j + 1] = og;
-                d[j + 2] = ob;
-#else
-                d[j] = ob;
-                d[j + 1] = og;
-                d[j + 2] = orr;
-#endif
+                d[dr_i] = lerp8(sr, d[dr_i], sa);
+                d[dg_i] = lerp8(sg, d[dg_i], sa);
+                d[db_i] = lerp8(sb, d[db_i], sa);
             }
-            if (k == 0) ++i;  // no forward progress guard
+            i += n;
         }
         return gfx_result::success;
     }
@@ -378,7 +370,7 @@ class xdraw_bitmap {
                 if ((int)rect_orientation::flipped_vertical == ((int)rect_orientation::flipped_vertical & o)) {
                     syy = srcr.bottom() - y;
                 }
-                if constexpr (Destination::caps::blt_spans && helpers::is_same<typename Destination::pixel_type, rgb_pixel<16>>::value && Source::caps::blt_spans && helpers::is_same<typename Source::pixel_type, rgba_pixel<32>>::value) {
+                GFX_IF_CONSTEXPR(Destination::caps::blt_spans && helpers::is_same<typename Destination::pixel_type, rgb_pixel<16>>::value && Source::caps::blt_spans && helpers::is_same<typename Source::pixel_type, rgba_pixel<32>>::value) {
                     int sxx = srcr.left();
                     if ((int)rect_orientation::normalized == o && rect_orientation::normalized == dest_rect.orientation()) {
                         blend_rgba8888_to_rgb565(destination, spoint16(dest_rect.left(), yy), source, spoint16(sxx, syy), w);
@@ -388,7 +380,7 @@ class xdraw_bitmap {
                             return r;
                         }
                     }
-                } else if constexpr (Destination::caps::blt_spans && helpers::is_same<typename Destination::pixel_type, rgb_pixel<24>>::value && Source::caps::blt_spans && helpers::is_same<typename Source::pixel_type, rgba_pixel<32>>::value) {
+                } else GFX_IF_CONSTEXPR(Destination::caps::blt_spans && helpers::is_same<typename Destination::pixel_type, rgb_pixel<24>>::value && Source::caps::blt_spans && helpers::is_same<typename Source::pixel_type, rgba_pixel<32>>::value) {
                     int sxx = srcr.left();
                     if ((int)rect_orientation::normalized == o && rect_orientation::normalized == dest_rect.orientation()) {
                         blend_rgba8888_to_rgb888(destination, spoint16(dest_rect.left(), yy), source, spoint16(sxx, syy), w);

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED IDF_TARGET)
-    project(htcw_gfx VERSION 2.11.5)
+    project(htcw_gfx VERSION 2.11.6)
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_STANDARD_REQUIRED True)
     set(CMAKE_STATIC_LIBRARY_PREFIX "")
@@ -17,9 +17,9 @@ if(NOT DEFINED IDF_TARGET)
 
     FetchContent_Declare(htcw_ml
         GIT_REPOSITORY https://github.com/codewitch-honey-crisis/htcw_ml.git
-        GIT_TAG 0.2.14
+        GIT_TAG 0.2.15
         GIT_SHALLOW ON
-        FIND_PACKAGE_ARGS 0.2.14
+        FIND_PACKAGE_ARGS 0.2.15
     )
 
     FetchContent_MakeAvailable(htcw_ml)

@@ -3,22 +3,25 @@
 #include <gfx_core.hpp>
 #include <stdio.h>
 #include <assert.h>
-#define STB_RECT_PACK_IMPLEMENTATION
-#define STBRP_STATIC
-#define STBTT_STATIC
-#define STB_TRUETYPE_IMPLEMENTATION
-#define STBTT_HEAP_FACTOR_SIZE_32 50
-#define STBTT_HEAP_FACTOR_SIZE_128 20
-#define STBTT_HEAP_FACTOR_SIZE_DEFAULT 10
-#define STBTT_malloc(x, u) ((void)(u), malloc(x))
-#define STBTT_free(x, u) ((void)(u), free(x))
-/* for stream support */
-#define STBTT_STREAM_TYPE void*
-#define STBTT_STREAM_SEEK(s, x) do { gfx::stream* stm = (gfx::stream*)(s); stm->seek((long long)(x)); } while(0);
-#define STBTT_STREAM_READ(s, x, y) do {gfx::stream* stm = (gfx::stream*)(s);stm->read((uint8_t*)(x),(y));} while(0);
-
-#include "stb_rect_pack.h"
-#include "stb_truetype.h"
+// stb_truetype is compiled once, in gfx_tt_font.cpp; these are its declarations
+#include "gfx_stb_truetype.h"
+using gfx::stbtt_fontinfo;
+using gfx::stbtt_vertex;
+using gfx::stbtt_stream_cache;
+using gfx::stbtt_GetFontOffsetForIndex;
+using gfx::stbtt_InitFont;
+using gfx::stbtt_GetFontVMetrics;
+using gfx::stbtt_GetFontBoundingBox;
+using gfx::stbtt_FindGlyphIndex;
+using gfx::stbtt_GetGlyphHMetrics;
+using gfx::stbtt_GetGlyphBox;
+using gfx::stbtt_GetGlyphShape;
+using gfx::stbtt_FreeShape;
+using gfx::stbtt_ScaleForPixelHeight;
+using gfx::STBTT_vmove;
+using gfx::STBTT_vline;
+using gfx::STBTT_vcurve;
+using gfx::STBTT_vcubic;
 
 static int plutovg_text_iterator_length(const void* data, int length, plutovg_text_encoding_t encoding)
 {
@@ -146,6 +149,7 @@ struct plutovg_font_face {
     int x2;
     int y2;
     stbtt_fontinfo info;
+    stbtt_stream_cache cache;  // info reads the font through this
     glyph_t** glyphs[GLYPH_CACHE_SIZE];
     plutovg_destroy_func_t destroy_func;
     void* closure;
@@ -153,23 +157,23 @@ struct plutovg_font_face {
 
 plutovg_font_face_t* plutovg_font_face_load_from_stream(gfx::stream& stm, int ttcindex, plutovg_destroy_func_t destroy_func, void* closure)
 {
-    stbtt_fontinfo info;
-    
-    int offset = stbtt_GetFontOffsetForIndex(&stm, ttcindex);
-    if(offset == -1 || !stbtt_InitFont(&info,&stm, offset)) {
-        if(destroy_func)
-            destroy_func(closure);
-        return NULL;
-    }
-
+    // the face owns the read cache, so it is allocated first and the font
+    // info is initialized in place, pointing at the face's cache
     plutovg_font_face_t* face = (plutovg_font_face_t*)malloc(sizeof(plutovg_font_face_t));
     if(face==nullptr) {
         if(destroy_func)
             destroy_func(closure);
         return nullptr;
     }
+    face->cache.init(&stm);
+    int offset = stbtt_GetFontOffsetForIndex(&face->cache, ttcindex);
+    if(offset == -1 || !stbtt_InitFont(&face->info,&face->cache, offset)) {
+        free(face);
+        if(destroy_func)
+            destroy_func(closure);
+        return NULL;
+    }
     face->ref_count = 1;
-    face->info = info;
     stbtt_GetFontVMetrics(&face->info, &face->ascent, &face->descent, &face->line_gap);
     stbtt_GetFontBoundingBox(&face->info, &face->x1, &face->y1, &face->x2, &face->y2);
     memset(face->glyphs, 0, sizeof(face->glyphs));

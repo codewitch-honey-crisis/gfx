@@ -32,9 +32,17 @@ class xdraw_line {
     }
 
     // ceil(a/b) for b>0, integer, handles negative a.
+    // Uses a 32-bit divide whenever the operands allow it (the usual case for
+    // screen-sized lines): same quotient, but no 64-bit divide library call.
     static long long ceil_div(long long a, long long b) {
-        if (a >= 0) return (a + b - 1) / b;
-        return -(((-a)) / b);
+        if (a >= 0) {
+            const long long n = a + b - 1;
+            if (n <= 0x7FFFFFFFLL && b <= 0x7FFFFFFFLL) return (int32_t)n / (int32_t)b;
+            return n / b;
+        }
+        const long long n = -a;
+        if (n <= 0x7FFFFFFFLL && b <= 0x7FFFFFFFLL) return -(long long)((int32_t)n / (int32_t)b);
+        return -(n / b);
     }
 
     template <typename Destination, typename PixelType>

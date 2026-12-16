@@ -17,6 +17,177 @@ enum struct bitmap_resize {
     resize_bicubic = 3
 };
 namespace helpers {
+// ---------------------------------------------------------------------------
+// Pixel storage
+//
+// Every place that reads or writes a pixel in a packed buffer goes through
+// pixel_store<PixelType>, so the storage format is defined in one spot:
+//
+//  * byte aligned pixels (8, 16, 24, 32 ... bits)
+//      default:          big endian bytes
+//      HTCW_GFX_NO_SWAP: the platform's native byte order (no swap)
+//  * everything else (1, 2, 4, 12, 18 ... bits)
+//      a big endian (MSB first) bitstream: pixel N starts at bit N*bit_depth,
+//      counting from the most significant bit of the first byte. This is the
+//      same in both modes, since there is no byte order to keep for a pixel
+//      that does not fill whole bytes. (Before, HTCW_GFX_NO_SWAP rejected
+//      pixels wider than a byte that weren't byte aligned.)
+//
+// Unaligned access reads and writes only the bytes that hold the pixel, using
+// a 32-bit window. No 64-bit math is used for pixels up to 32 bits.
+// ---------------------------------------------------------------------------
+
+// loads nb (1..4) bytes big endian, left aligned in the result
+GFX_FORCE_INLINE uint32_t bits_load_be(const uint8_t* p, unsigned nb) {
+    uint32_t w = p[0];
+    for (unsigned i = 1; i < nb; ++i) w = (w << 8) | p[i];
+    return w << (8 * (4 - nb));
+}
+// stores the top nb (1..4) bytes of w big endian
+GFX_FORCE_INLINE void bits_store_be(uint8_t* p, unsigned nb, uint32_t w) {
+    for (unsigned i = 0; i < nb; ++i) {
+        p[i] = (uint8_t)(w >> 24);
+        w <<= 8;
+    }
+}
+// reads bd (1..32) bits, MSB first, starting at bit o (0..7) of p
+GFX_FORCE_INLINE uint32_t bits_get_msb(const uint8_t* p, unsigned o, unsigned bd) {
+    const unsigned nb = (o + bd + 7) >> 3;
+    if (nb <= 4) {
+        return (bits_load_be(p, nb) << o) >> (32 - bd);
+    }
+    // 5 bytes: only when o > 0 and bd > 25
+    const uint32_t w = (bits_load_be(p, 4) << o) | ((uint32_t)p[4] >> (8 - o));
+    return w >> (32 - bd);
+}
+// writes the low bd (1..32) bits of v, MSB first, starting at bit o (0..7) of p.
+// bits outside the field are preserved
+inline void bits_put_msb(uint8_t* p, unsigned o, unsigned bd, uint32_t v) {
+    const unsigned nb = (o + bd + 7) >> 3;
+    if (nb > 4) {
+        // split at the 4 byte boundary: (32-o) bits, then the rest
+        const unsigned n1 = 32 - o;
+        bits_put_msb(p, o, n1, v >> (bd - n1));
+        bits_put_msb(p + 4, 0, bd - n1, v);
+        return;
+    }
+    const uint32_t vmask = (bd >= 32) ? 0xFFFFFFFFu : ((1u << bd) - 1u);
+    const uint32_t m = (vmask << (32 - bd)) >> o;
+    const uint32_t w = (bits_load_be(p, nb) & ~m) | (((v & vmask) << (32 - bd)) >> o);
+    bits_store_be(p, nb, w);
+}
+template <typename PixelType>
+struct pixel_store {
+    using pixel_type = PixelType;
+    using int_type = typename PixelType::int_type;
+    static constexpr const size_t bit_depth = PixelType::bit_depth;
+    static constexpr const size_t packed_size = PixelType::packed_size;
+    static constexpr const bool byte_aligned = PixelType::byte_aligned;
+#ifndef HTCW_GFX_NO_SWAP
+    // native_value holds the value left aligned in int_type
+    static constexpr const size_t value_shift = PixelType::pad_right_bits;
+#else
+    // native_value holds the value left aligned in packed_size bytes
+    static constexpr const size_t value_shift = PixelType::packed_size * 8 - PixelType::bit_depth;
+#endif
+    // the pixel's bit_depth bits, right aligned
+    GFX_FORCE_INLINE static int_type value(pixel_type px) {
+        return int_type(px.native_value >> value_shift);
+    }
+    GFX_FORCE_INLINE static pixel_type from_value(int_type v) {
+        return pixel_type(int_type(v << value_shift), true);
+    }
+    // reads/writes a pixel that starts on a byte boundary (byte aligned pixels only)
+    GFX_FORCE_INLINE static pixel_type read_aligned(const uint8_t* p) {
+#ifdef HTCW_GFX_NO_SWAP
+        int_type r = 0;
+        memcpy(&r, p, packed_size);
+        return pixel_type(r, true);
+#else
+        int_type r = 0;
+        for (size_t i = 0; i < packed_size; ++i) r = int_type((r << 8) | p[i]);
+        return from_value(r);
+#endif
+    }
+    GFX_FORCE_INLINE static void write_aligned(uint8_t* p, pixel_type px) {
+#ifdef HTCW_GFX_NO_SWAP
+        memcpy(p, &px.native_value, packed_size);
+#else
+        int_type v = value(px);
+        for (size_t i = packed_size; i > 0; --i) {
+            p[i - 1] = (uint8_t)v;
+            v = int_type(v >> 4 >> 4);  // two shifts: legal even when int_type is 8 bits
+        }
+#endif
+    }
+    // reads/writes a pixel at an arbitrary bit position (bit 0 = MSB of base[0])
+    static pixel_type read(const uint8_t* base, size_t bitpos) {
+        const uint8_t* p = base + (bitpos >> 3);
+        GFX_IF_CONSTEXPR(byte_aligned) {
+            return read_aligned(p);
+        }
+        const unsigned o = (unsigned)(bitpos & 7);
+        GFX_IF_CONSTEXPR(bit_depth <= 32) {
+            return from_value((int_type)bits_get_msb(p, o, (unsigned)(bit_depth <= 32 ? bit_depth : 32)));
+        }
+        // > 32 bits and not byte aligned (very rare). two 32-bit halves
+        const unsigned hib = (unsigned)(bit_depth > 32 ? bit_depth - 32 : 1);
+        const uint32_t hi = bits_get_msb(p, o, hib);
+        const size_t lpos = o + hib;
+        const uint32_t lo = bits_get_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32);
+        return from_value(int_type((int_type(hi) << 16 << 16) | lo));
+    }
+    static void write(uint8_t* base, size_t bitpos, pixel_type px) {
+        uint8_t* p = base + (bitpos >> 3);
+        GFX_IF_CONSTEXPR(byte_aligned) {
+            write_aligned(p, px);
+            return;
+        }
+        const unsigned o = (unsigned)(bitpos & 7);
+        const int_type v = value(px);
+        GFX_IF_CONSTEXPR(bit_depth <= 32) {
+            bits_put_msb(p, o, (unsigned)(bit_depth <= 32 ? bit_depth : 32), (uint32_t)v);
+            return;
+        }
+        const unsigned hib = (unsigned)(bit_depth > 32 ? bit_depth - 32 : 1);
+        bits_put_msb(p, o, hib, (uint32_t)(v >> 16 >> 16));
+        const size_t lpos = o + hib;
+        bits_put_msb(p + (lpos >> 3), (unsigned)(lpos & 7), 32, (uint32_t)v);
+    }
+};
+// copies nbits bits from src (starting at bit so, 0..7) to dst (starting at
+// bit dso, 0..7), MSB first bit order. Bits outside the destination field are
+// preserved. Reads only bytes that hold source bits.
+inline void copy_bits(uint8_t* dst, unsigned dso, const uint8_t* src, unsigned so, size_t nbits) {
+    if (nbits == 0) return;
+    if (dso == so) {
+        // same phase: partial head byte, straight byte copy, partial tail byte
+        if (so != 0) {
+            const unsigned h = (unsigned)((8 - so) < nbits ? (8 - so) : nbits);
+            bits_put_msb(dst, dso, h, bits_get_msb(src, so, h));
+            ++dst;
+            ++src;
+            nbits -= h;
+        }
+        const size_t b = nbits >> 3;
+        if (b) {
+            memcpy(dst, src, b);
+            dst += b;
+            src += b;
+        }
+        nbits &= 7;
+        if (nbits) bits_put_msb(dst, 0, (unsigned)nbits, bits_get_msb(src, 0, (unsigned)nbits));
+        return;
+    }
+    // different phase: 24 bit chunks always fit a 32 bit window at any offset
+    while (nbits >= 24) {
+        bits_put_msb(dst, dso, 24, bits_get_msb(src, so, 24));
+        dst += 3;
+        src += 3;
+        nbits -= 24;
+    }
+    if (nbits) bits_put_msb(dst, dso, (unsigned)nbits, bits_get_msb(src, so, (unsigned)nbits));
+}
     // A write-through handle to a single pixel addressed by linear index.
 // Pixels are stored packed and byte-swapped, so there is no pixel_type
 // object in the buffer to return a reference to; this fakes the lvalue.
@@ -67,75 +238,10 @@ struct pixel_proxy {
     inline pixel_proxy& operator=(const pixel_proxy& rhs) { return *this = static_cast<pixel_type>(rhs); }
 
     static pixel_type decode(const uint8_t* p, unsigned bit) {
-        using int_type = typename pixel_type::int_type;
-        pixel_type px;
-        if constexpr (pixel_type::byte_aligned) {
-            if constexpr (bit_depth == 8) {
-                px.native_value = *p;
-            } else if constexpr (bit_depth == 16 || bit_depth == 32) {
-                int_type v = *reinterpret_cast<const int_type*>(p);
-#ifndef HTCW_GFX_NO_SWAP
-                px.swapped(v);
-#else
-                px.native_value = v;
-#endif
-            } else {
-                int_type r = 0;
-                memcpy(&r, p, pixel_type::packed_size);
-#ifndef HTCW_GFX_NO_SWAP
-                r = bits::swap(r);
-#endif
-                r &= pixel_type::mask;
-                px.native_value = r;
-            }
-        } else {
-            const size_t siz = pixel_type::packed_size +
-                               (((int)pixel_type::pad_right_bits) <= (int)bit ? 1 : 0) + 1;
-            uint8_t tmp[9];
-            tmp[siz] = 0;
-            memcpy(tmp, p, siz);
-            if (bit > 0) bits::shift_left(tmp, 0, siz * 8, bit);
-            int_type r = 0;
-            memcpy(&r, tmp, pixel_type::packed_size);
-#ifndef HTCW_GFX_NO_SWAP
-            r = bits::swap(r);
-#endif
-            r &= pixel_type::mask;
-            px.native_value = r;
-        }
-        return px;
+        return pixel_store<pixel_type>::read(p, bit);
     }
-
     static void encode(uint8_t* p, unsigned bit, pixel_type value) {
-        using int_type = typename pixel_type::int_type;
-        if constexpr (pixel_type::byte_aligned) {
-            if constexpr (bit_depth == 8) {
-                *p = (uint8_t)value.native_value;
-            } else if constexpr (bit_depth == 16 || bit_depth == 32) {
-#ifndef HTCW_GFX_NO_SWAP
-                *reinterpret_cast<int_type*>(p) = value.swapped();
-#else
-                *reinterpret_cast<int_type*>(p) = value.native_value;
-#endif
-            } else {
-#ifndef HTCW_GFX_NO_SWAP
-                int_type v = value.swapped();
-#else
-                int_type v = value.native_value;
-#endif
-                memcpy(p, &v, pixel_type::packed_size);
-            }
-        } else {
-#ifndef HTCW_GFX_NO_SWAP
-            int_type v = value.swapped();
-#else
-            int_type v = value.native_value;
-#endif
-            uint8_t tmp[9];
-            memcpy(tmp, &v, sizeof(int_type));
-            bits::shift_right(tmp, 0, pixel_type::bit_depth + bit, bit);
-            bits::set_bits(bit, pixel_type::bit_depth, p, tmp);
-        }
+        pixel_store<pixel_type>::write(p, bit, value);
     }
 };
 template<typename PixelType>
@@ -331,7 +437,6 @@ template <typename Source>
 struct bmp_copy_to_helper<Source, Source, true> {
     static gfx_result copy_to(const Source& src, const rect16& srcr, Source& dst, const rect16& dstr) {
         size_t dy = 0, dye = dstr.height();
-        size_t dxe = dstr.width();
         if (Source::pixel_type::byte_aligned) {
             const size_t line_len = dstr.width() * Source::pixel_type::packed_size;
             while (dy < dye) {
@@ -341,39 +446,14 @@ struct bmp_copy_to_helper<Source, Source, true> {
                 ++dy;
             }
         } else {
-            // unaligned version
+            // unaligned version: one bit-exact row copy per line. (The old
+            // version staged rows through a 64 byte stack buffer that rows
+            // between 512 and 1024 bits long overflowed.)
             const size_t line_len_bits = dstr.width() * Source::pixel_type::bit_depth;
-            const size_t line_block_pels = line_len_bits > (128 * 8) ? (128 * 8) / Source::pixel_type::bit_depth : dstr.width();
-            const size_t line_block_bits = line_block_pels * Source::pixel_type::bit_depth;
-            const size_t buf_size = (line_block_bits + 7) / 8;
-            uint8_t buf[64];
-            buf[buf_size - 1] = 0;
             while (dy < dye) {
-                size_t dx = 0;
-                while (dx < dxe) {
-                    const size_t src_offs = ((srcr.top() + dy) * src.dimensions().width + srcr.left() + dx) * Source::pixel_type::bit_depth;
-                    const auto dpx = (dstr.top() + dy) * dst.dimensions().width + dstr.left() + dx;
-                    const size_t dst_offs = dpx * Source::pixel_type::bit_depth;
-                    const size_t src_offs_bits = src_offs % 8;
-                    const size_t dst_offs_bits = dst_offs % 8;
-                    uint8_t* psrc = src.cbegin() + (src_offs / 8);
-                    uint8_t* pdst = dst.begin() + (dst_offs / 8);
-                    const size_t block_pels = (line_block_pels + dx > dstr.width()) ? dstr.width() - dx : line_block_pels;
-                    if (0 == block_pels)
-                        break;
-                    const size_t block_bytes = (block_pels * Source::pixel_type::bit_depth + 7) / 8;
-                    const size_t block_bits = block_pels * Source::pixel_type::bit_depth;
-                    const int shift = dst_offs_bits - src_offs_bits;
-                    // TODO: Make this more efficient:
-                    memcpy(buf, psrc, block_bytes + (dpx + block_pels <= dst.size_pixels()));
-                    if (0 < shift) {
-                        bits::shift_right(buf, 0, (sizeof(buf)) * 8, shift);
-                    } else if (0 > shift) {
-                        bits::shift_left(buf, 0, (sizeof(buf)) * 8, -shift);
-                    }
-                    bits::set_bits(dst_offs_bits, block_bits, pdst, buf);
-                    dx += block_pels;
-                }
+                const size_t src_offs = ((srcr.top() + dy) * src.dimensions().width + srcr.left()) * Source::pixel_type::bit_depth;
+                const size_t dst_offs = ((dstr.top() + dy) * dst.dimensions().width + dstr.left()) * Source::pixel_type::bit_depth;
+                copy_bits(dst.begin() + (dst_offs >> 3), (unsigned)(dst_offs & 7), src.cbegin() + (src_offs >> 3), (unsigned)(src_offs & 7), line_len_bits);
                 ++dy;
             }
         }
@@ -430,25 +510,7 @@ class bitmap_impl_base : public bitmap_base {
                 break;
             }
             default: {
-#ifndef HTCW_GFX_NO_SWAP
-                typename pixel_type::int_type v = rhs.swapped();
-#else
-                typename pixel_type::int_type v = rhs.native_value;
-#endif
-                offs *= bit_depth;
-                if (pixel_type::byte_aligned) {
-                    memcpy(begin() + offs / 8, &v, pixel_type::bit_depth / 8);
-                    break;
-                }
-                const size_t offs_bits = offs % 8;
-                // const size_t siz = pixel_type::packed_size+(((int)pixel_type::pad_right_bits)<=offs_bits)+1;
-                //  now set the pixel
-                uint8_t tmp[9];
-                memcpy(tmp, &v, sizeof(typename pixel_type::int_type));
-                // below doesn't work with strict aliasing:
-                //*((typename pixel_type::int_type*)tmp)=rhs.swapped();
-                bits::shift_right(tmp, 0, pixel_type::bit_depth + offs_bits, offs_bits);
-                bits::set_bits(offs_bits, pixel_type::bit_depth, begin() + offs / 8, tmp);
+                helpers::pixel_store<pixel_type>::write(begin(), offs * bit_depth, rhs);
                 break;
             }
         }
@@ -512,34 +574,7 @@ class bitmap_impl_base : public bitmap_base {
                 break;
             }
             default: {
-                offs *= bit_depth;
-                pixel_type result;
-                typename pixel_type::int_type r = 0;
-                if (pixel_type::byte_aligned) {
-                    memcpy(&r, begin() + offs / 8, pixel_type::packed_size);
-#ifndef HTCW_GFX_NO_SWAP
-                    r = bits::swap(r);
-#endif
-                    r &= pixel_type::mask;
-                    result.native_value = r;
-                    *out_pixel = result;
-                    break;
-                }
-                const size_t offs_bits = offs % 8;
-                const size_t siz = pixel_type::packed_size + (((int)pixel_type::pad_right_bits) <= offs_bits) + 1;
-                uint8_t tmp[9];
-                tmp[siz] = 0;
-                memcpy(tmp, begin() + offs / 8, siz);
-                if (0 < offs_bits)
-                    bits::shift_left(tmp, 0, siz * 8, offs_bits);
-
-                memcpy(&r, tmp, pixel_type::packed_size);
-#ifndef HTCW_GFX_NO_SWAP
-                r = bits::swap(r);
-#endif
-                r &= pixel_type::mask;
-                result.native_value = r;
-                *out_pixel = result;
+                *out_pixel = helpers::pixel_store<pixel_type>::read(begin(), offs * bit_depth);
                 break;
             }
         }
@@ -600,7 +635,7 @@ class bitmap_impl_base : public bitmap_base {
     }
     // indicates the size of the bitmap in bytes
     inline size_t size_bytes() const {
-        return (size_pixels() * ((PixelType::bit_depth + 7) / 8));
+        return (size_pixels() * PixelType::bit_depth + 7) / 8;
     }
 
     // indicates just past the end of the bitmap buffer
@@ -656,17 +691,29 @@ class bitmap_impl_base : public bitmap_base {
 #endif
         rect16 dstr = dst.crop(bounds());
         size_t dy = 0, dye = dstr.height();
-        if constexpr (pixel_type::byte_alignment != 0) {
-            if constexpr (pixel_type::byte_alignment == 2) {
+        GFX_IF_CONSTEXPR(pixel_type::byte_alignment != 0) {
+            GFX_IF_CONSTEXPR(pixel_type::byte_alignment == 2) {
                 const size_t line_len = dstr.width();
                 while (dy < dye) {
                     uint16_t* pdst = (uint16_t*)(begin() + (((dstr.top() + dy) * dimensions().width + dstr.left()) * pixel_type::byte_alignment));
-                    for (size_t x = 0; x < line_len; x += 1) {
-                        *(pdst++) = be_val;
+                    // two pixels per 32-bit store (the same value goes in both
+                    // halves, so byte order doesn't matter)
+                    size_t n = line_len;
+                    if (n && (((uintptr_t)pdst) & 2)) {
+                        *(pdst++) = (uint16_t)be_val;
+                        --n;
+                    }
+                    const uint32_t v2 = (uint32_t)(uint16_t)be_val | ((uint32_t)(uint16_t)be_val << 16);
+                    uint32_t* p32 = (uint32_t*)pdst;
+                    for (; n >= 2; n -= 2) {
+                        *(p32++) = v2;
+                    }
+                    if (n) {
+                        *(uint16_t*)p32 = (uint16_t)be_val;
                     }
                     ++dy;
                 }
-            } else if constexpr (pixel_type::byte_alignment == 4) {
+            } else GFX_IF_CONSTEXPR(pixel_type::byte_alignment == 4) {
                 const size_t line_len = dstr.width();
                 while (dy < dye) {
                     uint32_t* pdst = (uint32_t*)(begin() + (((dstr.top() + dy) * dimensions().width + dstr.left()) * pixel_type::byte_alignment));
@@ -675,7 +722,7 @@ class bitmap_impl_base : public bitmap_base {
                     }
                     ++dy;
                 }
-            } else if constexpr (pixel_type::byte_alignment == 1) {
+            } else GFX_IF_CONSTEXPR(pixel_type::byte_alignment == 1) {
                 const size_t line_len = dstr.width();
                 while (dy < dye) {
                     uint8_t* pdst = (begin() + (((dstr.top() + dy) * dimensions().width + dstr.left()) * pixel_type::byte_alignment));
@@ -694,26 +741,39 @@ class bitmap_impl_base : public bitmap_base {
                 }
             }
 
-        } else if constexpr (pixel_type::bit_depth != 1) {
-            // unaligned version
-            uint8_t buf[pixel_type::packed_size + 1];
-            // set this to 9 to ensure no match on first iteration:
-            size_t old_offs_bits = 9;
+        } else GFX_IF_CONSTEXPR(pixel_type::bit_depth != 1) {
+            // unaligned version. Eight pixels always span exactly bit_depth
+            // whole bytes, so build that pattern once, write pixels one by one
+            // up to the first byte boundary, then copy the pattern.
+            using store = helpers::pixel_store<pixel_type>;
+            constexpr static const size_t bd = pixel_type::bit_depth;
+            const size_t w = dstr.width();
+            // the pattern only pays off on rows long enough to use it; tiny
+            // fills (the canvas callback path fills single pixels) skip it
+            uint8_t pat[bd];
+            const bool use_pat = w >= 16;
+            if (use_pat) {
+                for (size_t i = 0; i < 8; ++i) store::write(pat, i * bd, pixel);
+            }
             while (dy < dye) {
-                size_t dx = dstr.left();
-                while (dx <= dstr.right()) {
-                    const size_t offs = (((dstr.top() + dy) * dimensions().width + dx) * pixel_type::bit_depth);
-                    const size_t offs_bits = offs % 8;
-                    if (offs_bits != old_offs_bits) {
-                        memcpy(buf, &be_val, pixel_type::packed_size);
-                        buf[pixel_type::packed_size] = 0;
-                        if (offs_bits != 0)
-                            bits::shift_right(buf, 0, sizeof(buf) * 8, offs_bits);
-                    }
-                    const size_t offs_bytes = offs / 8;
-                    bits::set_bits(offs_bits, pixel_type::bit_depth, begin() + offs_bytes, buf);
-                    ++dx;
-                    old_offs_bits = offs_bits;
+                size_t pos = ((dstr.top() + dy) * dimensions().width + dstr.left()) * bd;
+                size_t n = w;
+                while (n && (pos & 7)) {
+                    store::write(begin(), pos, pixel);
+                    pos += bd;
+                    --n;
+                }
+                uint8_t* pd = begin() + (pos >> 3);
+                while (use_pat && n >= 8) {
+                    memcpy(pd, pat, bd);
+                    pd += bd;
+                    pos += 8 * bd;
+                    n -= 8;
+                }
+                while (n) {
+                    store::write(begin(), pos, pixel);
+                    pos += bd;
+                    --n;
                 }
                 ++dy;
             }
@@ -765,23 +825,8 @@ class bitmap_impl_base : public bitmap_base {
             *out_pixel = pixel_type();
             return gfx_result::success;
         }
-        const size_t bit_depth = pixel_type::bit_depth;
-        const size_t offs = (location.y * dimensions.width + location.x) * bit_depth;
-        const size_t offs_bits = offs % 8;
-        uint8_t tmp[8];
-        tmp[pixel_type::packed_size] = 0;
-        memcpy(tmp, ((uint8_t*)buffer) + offs / 8, sizeof(tmp));
-        if (0 < offs_bits)
-            bits::shift_left(tmp, 0, sizeof(tmp) * 8, offs_bits);
-        pixel_type result;
-        typename pixel_type::int_type r = 0;
-        memcpy(&r, tmp, pixel_type::packed_size);
-#ifndef HTCW_GFX_NO_SWAP
-        r = bits::swap(r);
-#endif
-        r &= pixel_type::mask;
-        result.native_value = r;
-        *out_pixel = result;
+        const size_t offs = ((size_t)location.y * dimensions.width + location.x) * pixel_type::bit_depth;
+        *out_pixel = helpers::pixel_store<pixel_type>::read((const uint8_t*)buffer, offs);
         return gfx_result::success;
     }
 };
@@ -1005,6 +1050,7 @@ class const_bitmap final : public const_bitmap_impl<PixelType, PaletteType, Pixe
         this->m_dimensions = rhs.m_dimensions;
         this->m_cbegin = rhs.m_cbegin;
         this->m_palette = rhs.m_palette;
+        return *this;
     }
 };
 
@@ -1104,6 +1150,15 @@ extern void xread_callback_rgb16(uint32_t* buffer, const uint8_t* data,
 extern void xread_callback_gsc8(uint32_t* buffer, const uint8_t* data,
                                 int length);
 
+// loads a byte aligned 2/4/8 byte pixel's native value from storage
+template <typename IntType>
+GFX_FORCE_INLINE IntType xload_stored(const IntType* p) {
+#ifndef HTCW_GFX_NO_SWAP
+    return bits::swap(*p);
+#else
+    return *p;
+#endif
+}
 template <typename Source>
 static void xread_callback_any(uint32_t* buffer, const uint8_t* data,
                                int length) {
@@ -1112,73 +1167,26 @@ static void xread_callback_any(uint32_t* buffer, const uint8_t* data,
         channel_traits<channel_name::R, 8>,
         channel_traits<channel_name::G, 8>,
         channel_traits<channel_name::B, 8>>;
-    static constexpr const size_t ba = Source::pixel_type::byte_alignment;
+    using spx_t = typename Source::pixel_type;
+    static constexpr const size_t ba = spx_t::byte_alignment;
     static_assert(ba != 0, "invalid call");
-    switch (ba) {
-#if HTCW_MAX_WORD == 64
-        case 8: {
-            const uint64_t* target = (const uint64_t*)data;
-            for (int i = 0; i < length; ++i) {
-                typename Source::pixel_type lhs(bits::swap(target[i]), true);
-                vector_pixel rhs;
-                convert(lhs, &rhs);
-                // Convert each RGBA Plain pixel to ARGB
-                buffer[i] = rhs.native_value;
-            }
-        } break;
-#endif
-        case 4: {
-            const uint32_t* target = (const uint32_t*)data;
-            for (int i = 0; i < length; ++i) {
-                typename Source::pixel_type lhs(bits::swap(target[i]), true);
-                vector_pixel rhs;
-                convert(lhs, &rhs);
-                // Convert each RGBA Plain pixel to ARGB
-                buffer[i] = rhs.native_value;
-            }
-        } break;
-        case 2: {
-            const uint16_t* target = (const uint16_t*)data;
-            for (int i = 0; i < length; ++i) {
-                typename Source::pixel_type lhs(bits::swap(target[i]), true);
-                vector_pixel rhs;
-                convert(lhs, &rhs);
-                // Convert each RGBA Plain pixel to ARGB
-                buffer[i] = rhs.native_value;
-            }
-        } break;
-        case 1: {
-            const uint8_t* target = (const uint8_t*)data;
-            for (int i = 0; i < length; ++i) {
-                typename Source::pixel_type lhs(target[i], true);
-                vector_pixel rhs;
-                convert(lhs, &rhs);
-                // Convert each RGBA Plain pixel to ARGB
-                buffer[i] = rhs.native_value;
-            }
-        } break;
-        default: {
-            const uint8_t* target = (const uint8_t*)data;
-            int j = 0;
-            for (size_t i = 0; i < length * ba; i += ba) {
-                typename Source::pixel_type::int_type v;
-                memcpy(&v, &target[i], ba);
-#ifndef HTCW_GFX_NO_SWAP
-                typename Source::pixel_type lhs(bits::swap(v), true);
-#else
-                typename Source::pixel_type lhs(v, true);
-#endif
-                vector_pixel rhs;
-                convert(lhs, &rhs);
-#ifndef HTCW_GFX_NO_SWAP
-                // Convert each RGBA Plain pixel to ARGB
-                buffer[j] = rhs.native_value;
-#else
-                buffer[j] = rhs.swapped();
-#endif
-                ++j;
-            }
-        } break;
+    // 2/4/8 byte pixels in a span are naturally aligned, as before
+    GFX_IF_CONSTEXPR(ba == 2 || ba == 4 || ba == 8) {
+        using it = typename spx_t::int_type;
+        const it* target = (const it*)data;
+        for (int i = 0; i < length; ++i) {
+            spx_t lhs(xload_stored(target + i), true);
+            vector_pixel rhs;
+            convert(lhs, &rhs);
+            buffer[i] = rhs.native_value;
+        }
+        return;
+    }
+    for (int i = 0; i < length; ++i) {
+        const spx_t lhs = pixel_store<spx_t>::read_aligned(data + (size_t)i * ba);
+        vector_pixel rhs;
+        convert(lhs, &rhs);
+        buffer[i] = rhs.native_value;
     }
 }
 extern void xwrite_callback_rgba32(uint8_t* data, const uint32_t* buffer,
@@ -1187,6 +1195,14 @@ extern void xwrite_callback_rgb16(uint8_t* data, const uint32_t* buffer,
                                   int length);
 extern void xwrite_callback_gsc8(uint8_t* data, const uint32_t* buffer,
                                  int length);
+template <typename IntType>
+GFX_FORCE_INLINE void xstore_stored(IntType* p, IntType v) {
+#ifndef HTCW_GFX_NO_SWAP
+    *p = bits::swap(v);
+#else
+    *p = v;
+#endif
+}
 template <typename Destination>
 static void xwrite_callback_any(uint8_t* data, const uint32_t* buffer,
                                 int length) {
@@ -1195,78 +1211,25 @@ static void xwrite_callback_any(uint8_t* data, const uint32_t* buffer,
         channel_traits<channel_name::R, 8>,
         channel_traits<channel_name::G, 8>,
         channel_traits<channel_name::B, 8>>;
-    static constexpr const size_t ba = Destination::pixel_type::byte_alignment;
+    using dpx_t = typename Destination::pixel_type;
+    static constexpr const size_t ba = dpx_t::byte_alignment;
     static_assert(ba != 0, "invalid call");
-    switch (ba) {
-#if HTCW_MAX_WORD == 64
-        case 8: {
-            uint64_t* target = (uint64_t*)data;
-            for (int i = 0; i < length; ++i) {
-                vector_pixel lhs(buffer[i], true);
-                typename Destination::pixel_type rhs;
-                convert(lhs, &rhs);
-#ifndef HTCW_GFX_NO_SWAP
-                target[i] = rhs.swapped();
-#else
-                target[i] = rhs.native_value;
-#endif
-            }
-        } break;
-#endif
-        case 4: {
-            uint32_t* target = (uint32_t*)data;
-            for (int i = 0; i < length; ++i) {
-                vector_pixel lhs(buffer[i], true);
-                typename Destination::pixel_type rhs;
-                convert(lhs, &rhs);
-#ifndef HTCW_GFX_NO_SWAP
-                target[i] = rhs.swapped();
-#else
-                target[i] = rhs.native_value;
-#endif
-            }
-        } break;
-        case 2: {
-            uint16_t* target = (uint16_t*)data;
-            for (int i = 0; i < length; ++i) {
-                vector_pixel lhs(buffer[i], true);
-                typename Destination::pixel_type rhs;
-                convert(lhs, &rhs);
-#ifndef HTCW_GFX_NO_SWAP
-                target[i] = rhs.swapped();
-#else
-                target[i] = rhs.native_value;
-#endif
-            }
-        } break;
-        case 1: {
-            uint8_t* target = (uint8_t*)data;
-            for (int i = 0; i < length; ++i) {
-                vector_pixel lhs(buffer[i], true);
-                typename Destination::pixel_type rhs;
-                convert(lhs, &rhs);
-                target[i] = rhs.native_value;
-            }
-        } break;
-        default: {
-            uint8_t* target = (uint8_t*)data;
-            int j = 0;
-            for (size_t i = 0; i < length * ba; i += ba) {
-                vector_pixel lhs(buffer[j], true);
-                typename Destination::pixel_type rhs;
-                convert(lhs, &rhs);
-                // auto rr = rhs.channel<channel_name::R>();
-                // auto gg = rhs.channel<channel_name::G>();
-                // auto bb = rhs.channel<channel_name::B>();
-#ifndef HTCW_GFX_NO_SWAP
-                typename Destination::pixel_type::int_type rhsv = rhs.swapped();
-#else
-                typename Destination::pixel_type::int_type rhsv = rhs.native_value;
-#endif
-                memcpy(&target[i], &rhsv, ba);
-                ++j;
-            }
-        } break;
+    GFX_IF_CONSTEXPR(ba == 2 || ba == 4 || ba == 8) {
+        using it = typename dpx_t::int_type;
+        it* target = (it*)data;
+        for (int i = 0; i < length; ++i) {
+            vector_pixel lhs(buffer[i], true);
+            dpx_t rhs;
+            convert(lhs, &rhs);
+            xstore_stored(target + i, rhs.native_value);
+        }
+        return;
+    }
+    for (int i = 0; i < length; ++i) {
+        vector_pixel lhs(buffer[i], true);
+        dpx_t rhs;
+        convert(lhs, &rhs);
+        pixel_store<dpx_t>::write_aligned(data + (size_t)i * ba, rhs);
     }
 }
 }  // namespace helpers

@@ -63,11 +63,57 @@ class xdraw_aa_polygon {
         int32_t vx, vy;       // an endpoint of the edge, vertex-local Q8
     };
 
+    // floor(sqrt(v)). Digit-by-digit, so no divides (the Newton form this
+    // replaces ran ~20 wide divides per call; those are library calls on
+    // 32-bit MCUs). Same result: both compute the exact integer floor.
     static jint jsqrt(jint v) {
         if (v <= 0) return 0;
-        jint x = v, y = (x + 1) / 2;
-        while (y < x) { x = y; y = (x + v / x) / 2; }
-        return x;
+        if ((uint64_t)v <= 0xFFFFFFFFull) return (jint)math::sqrt_ft32<0>((uint32_t)v);
+#if defined(HTCW_MAX_WORD) && (HTCW_MAX_WORD >= 64)
+        return (jint)math::sqrt_ft64<0>((uint64_t)v);
+#else
+        return 0;  // unreachable: jint is 32 bits here
+#endif
+    }
+    // a join fill, built once per vertex and kept in a small direct-mapped
+    // table across the rows it spans (a slot clash just rebuilds it)
+    struct join_rec {
+        int32_t key;   // vertex index, or -1
+        int32_t ne;    // edge count (0 = no fill)
+        poly_edge edges[6];
+    };
+    static constexpr const int k_join_slots = 32;
+    // Narrows [xs, xe] on a row to the pixels that can get coverage from a join
+    // fill: poly_dist16 < band16 <=> every edge's numerator N_j < 32768, and
+    // N_j is linear in x. Widened by one pixel per side as a guard. Returns
+    // false if no pixel qualifies.
+    static bool join_row_span(const poly_edge* edges, int ne, int32_t ply_q8,
+                              int32_t Vx, int* xs, int* xe) {
+        int lo = *xs, hi = *xe;
+        for (int j = 0; j < ne; ++j) {
+            const int32_t nx = edges[j].nx_q8, ny = edges[j].ny_q8;
+            const int32_t vx = edges[j].vx, dy = ply_q8 - edges[j].vy;
+            // keep everything 32-bit; skip narrowing for out-of-range geometry
+            if (vx > (1 << 20) || vx < -(1 << 20) || dy > (1 << 20) || dy < -(1 << 20)) continue;
+            // N = nx*(256*(px-Vx) - vx) + ny*dy < 32768
+            const int32_t K = 32768 - ny * dy + nx * vx;   // nx*256*(px-Vx) < K
+            if (nx == 0) {
+                if (K <= 0) return false;
+                continue;
+            }
+            const int32_t d = nx * 256;
+            if (nx > 0) {
+                const int32_t m = Vx + aa_floor_div(K, d) + 1;
+                if (m < hi) hi = m;
+            } else {
+                const int32_t m = Vx + aa_ceil_div(K, d) - 1;
+                if (m > lo) lo = m;
+            }
+            if (lo > hi) return false;
+        }
+        *xs = lo;
+        *xe = hi;
+        return lo <= hi;
     }
 
     // signed distance of one segment A->B at (px,py), as dist16 (= hw + SDF, 16.16).
@@ -253,8 +299,27 @@ class xdraw_aa_polygon {
         mask_draw_cache* dc = (nullptr != cache) ? cache : &local;
         const int row_w = maxx - minx + 1;
         // per-scanline distance accumulator (min over primitives). int32 per pixel.
-        int32_t* dist = reinterpret_cast<int32_t*>(dc->ensure((size_t)row_w * sizeof(int32_t)));
+        // per-scanline distance accumulator (min over primitives), followed by
+        // each segment's length (Q8), computed once instead of once per row.
+        const size_t nseg_alloc = np;
+        const size_t join_bytes = poly_join ? sizeof(join_rec) * k_join_slots : 0;
+        int32_t* dist = reinterpret_cast<int32_t*>(dc->ensure(((size_t)row_w + nseg_alloc) * sizeof(int32_t) + join_bytes));
         if (nullptr == dist) return gfx_result::out_of_memory;
+        int32_t* seg_len = dist + row_w;
+        join_rec* jslots = reinterpret_cast<join_rec*>(seg_len + nseg_alloc);
+        if (poly_join) {
+            for (int i = 0; i < k_join_slots; ++i) jslots[i].key = -1;
+        }
+        for (size_t sidx = 0; sidx < nseg_alloc; ++sidx) {
+            const spoint16 pa = path[sidx];
+            const spoint16 pbt = path[(sidx + 1) % np];
+            const int32_t dx = pbt.x - pa.x, dy = pbt.y - pa.y;
+            // unsigned: the same bits the signed form produces when it wraps
+            // (coordinates far off screen), without the undefined behavior
+            const uint32_t udx = (uint32_t)dx, udy = (uint32_t)dy;
+            seg_len[sidx] = (int32_t)math::sqrt_ft32<8>(udx * udx + udy * udy);
+        }
+        for (int i = 0; i < row_w; ++i) dist[i] = k_far;
 
         typename Destination::pixel_type fgpx;
         rgba_pixel<32> cfgpx;
@@ -267,7 +332,7 @@ class xdraw_aa_polygon {
         const size_t nseg = np;
 
         for (int py = miny; py <= maxy; ++py) {
-            for (int i = 0; i < row_w; ++i) dist[i] = k_far;
+            int wlo = row_w, whi = -1;   // range of dist[] written this row
             int rlo = row_w;   // lowest covered index this scanline (inclusive)
             int rhi = -1;      // highest covered index (rhi < rlo => empty row)
 
@@ -284,7 +349,7 @@ class xdraw_aa_polygon {
                 const int32_t symax = (ay < by ? by : ay) + pad;
                 if (py < symin || py > symax) continue;
 
-                int32_t len_q8  = (int32_t)math::sqrt_ft32<8>((uint32_t)len2);
+                int32_t len_q8  = seg_len[sidx];
                 int32_t len_int = (len_q8 + 128) >> 8;
                 if (len_int < 1) len_int = 1;
                 const int32_t thresh = band_px * (len_int + 1);
@@ -298,6 +363,10 @@ class xdraw_aa_polygon {
                 int xe = (ax < bx ? bx : ax) + pad;
                 if (xs < minx) xs = minx;
                 if (xe > maxx) xe = maxx;
+
+                if (!aa_seg_row_span(ax, ay, dx, dy, py, thresh, &xs, &xe)) continue;
+                if (xs < wlo + minx) wlo = xs - minx;
+                if (xe > whi + minx) whi = xe - minx;
                 for (int px = xs; px <= xe; ++px) {
                     const int32_t d16 = seg_dist16(px, py, ax, ay, bx, by, dx, dy, len2,
                                                    len_q8, len_int, thresh, capA, capB,
@@ -318,14 +387,22 @@ class xdraw_aa_polygon {
                     const spoint16 pn = path[(k + 1) % np];
                     const int32_t Vx = pv.x, Vy = pv.y;
                     if (py < Vy - pad || py > Vy + pad) continue;
-                    poly_edge edges[6];
-                    const int ne = build_join(Vx, Vy, pp.x, pp.y, pn.x, pn.y,
-                                              hw_q8, mlim, use_miter, edges);
+                    join_rec& jr = jslots[k % k_join_slots];
+                    if (jr.key != (int32_t)k) {
+                        jr.ne = build_join(Vx, Vy, pp.x, pp.y, pn.x, pn.y,
+                                           hw_q8, mlim, use_miter, jr.edges);
+                        jr.key = (int32_t)k;
+                    }
+                    const int ne = jr.ne;
+                    const poly_edge* edges = jr.edges;
                     if (ne == 0) continue;
                     int xs = Vx - pad, xe = Vx + pad;
                     if (xs < minx) xs = minx;
                     if (xe > maxx) xe = maxx;
                     const int32_t ply_q8 = (py - Vy) << 8;
+                    if (!join_row_span(edges, ne, ply_q8, Vx, &xs, &xe)) continue;
+                    if (xs < wlo + minx) wlo = xs - minx;
+                    if (xe > whi + minx) whi = xe - minx;
                     for (int px = xs; px <= xe; ++px) {
                         const int32_t plx_q8 = (px - Vx) << 8;
                         const int32_t d16 = poly_dist16(plx_q8, ply_q8, edges, ne, hw16);
@@ -352,6 +429,14 @@ class xdraw_aa_polygon {
                 }
                 aa_rasterize_row(destination, {(int16_t)(minx + rlo), (int16_t)py},
                                  cov + rlo, (size_t)(rhi - rlo + 1), fgpx);
+            }
+            // restore dist[] to "far" only where this row touched it: the
+            // written range, plus the entries the in-place coverage bytes
+            // overlaid (byte i lands in dist[i/4]).
+            if (whi >= 0) {
+                int rs = wlo;
+                if (rhi >= rlo && (rlo >> 2) < rs) rs = rlo >> 2;
+                for (int i = rs; i <= whi; ++i) dist[i] = k_far;
             }
         }
         return gfx_result::success;

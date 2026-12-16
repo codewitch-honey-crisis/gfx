@@ -34,6 +34,35 @@ struct blend_helper {
         return gfx_result::success;
     }
 };
+static inline uint32_t pixel_byte_mul32(uint32_t x, uint32_t a) {
+    uint32_t t = (x & 0xff00ff) * a;
+    t = (t + ((t >> 8) & 0xff00ff) + 0x800080) >> 8;
+    t &= 0xff00ff;
+    x = ((x >> 8) & 0xff00ff) * a;
+    x = (x + ((x >> 8) & 0xff00ff) + 0x800080);
+    x &= 0xff00ff00;
+    x |= t;
+    return x;
+}
+// Porter-Duff "over" for straight (non-premultiplied) rgba8888 held as
+// R<<24|G<<16|B<<8|A. fg is the color with A = 255, a its effective alpha
+// (1..254). An opaque destination is the plain lerp; a transparent one just
+// takes the color with alpha a; anything else is the full composite.
+static inline uint32_t rgba32_over(uint32_t fg, uint32_t bg, uint32_t a) {
+    const uint32_t ba = bg & 0xFFu;
+    if (ba == 255u) return pixel_byte_mul32(bg, 255u - a) + pixel_byte_mul32(fg, a);
+    if (ba == 0u) return (fg & 0xFFFFFF00u) | a;
+    const uint32_t fw = a * 255u;           // fg weight, x255
+    const uint32_t bw = ba * (255u - a);    // bg weight, x255
+    const uint32_t tw = fw + bw;            // out alpha, x255 (> 0)
+    const uint32_t half = tw >> 1;
+    uint32_t out = (tw + 127u) / 255u;
+    for (int sh = 8; sh <= 24; sh += 8) {
+        const uint32_t fc = (fg >> sh) & 0xFFu, bc = (bg >> sh) & 0xFFu;
+        out |= ((fc * fw + bc * bw + half) / tw) << sh;
+    }
+    return out;
+}
 template <typename Destination, typename Source, bool HasAlpha>
 struct blender {
     static gfx_result point(Destination& destination, point16 pt,
@@ -58,27 +87,48 @@ struct blender<Destination, Source, true> {
         if (255 == alpha)
             return blender<Destination, Source, false>::point(
                 destination, pt, source, spt, pixel);
-        typename Source::pixel_type spx;
-        gfx_result r = source.point(spt, &spx);
-        if (gfx_result::success != r) {
-            return r;
-        }
-        rgb_pixel<HTCW_MAX_WORD> bg;
-        r = convert_palette_to(source, spx, &bg);
-        if (gfx_result::success != r) {
-            return r;
-        }
-        rgb_pixel<HTCW_MAX_WORD> fg;
-        r = convert_palette_to(source, pixel, &fg);
-        if (gfx_result::success != r) {
-            return r;
-        }
-        r = fg.blend8(destination,bg, alpha, &fg);
+        (void)spt;
+        // the pixel underneath is the destination's (this used to read the
+        // source pixel again, so a translucent pixel was blended with itself)
+        typename Destination::pixel_type dpx;
+        gfx_result r = destination.point(pt, &dpx);
         if (gfx_result::success != r) {
             return r;
         }
         typename Destination::pixel_type px;
-        r = convert_palette_from(destination, fg, &px);
+        GFX_IF_CONSTEXPR(Destination::pixel_type::template has_channel_names<channel_name::A>::value) {
+            // a destination with its own alpha: composite "over", so the
+            // result's alpha grows instead of being averaged
+            rgba_pixel<32> bg, fg;
+            r = convert_palette_to(destination, dpx, &bg);
+            if (gfx_result::success != r) {
+                return r;
+            }
+            r = convert_palette_to(source, pixel, &fg);
+            if (gfx_result::success != r) {
+                return r;
+            }
+            fg.template channel<channel_name::A>(255);
+            rgba_pixel<32> out;
+            out.native_value = rgba32_over(fg.native_value, bg.native_value, alpha);
+            r = convert_palette_from(destination, out, &px);
+        } else {
+            rgb_pixel<HTCW_MAX_WORD> bg;
+            r = convert_palette_to(destination, dpx, &bg);
+            if (gfx_result::success != r) {
+                return r;
+            }
+            rgb_pixel<HTCW_MAX_WORD> fg;
+            r = convert_palette_to(source, pixel, &fg);
+            if (gfx_result::success != r) {
+                return r;
+            }
+            r = fg.blend8(bg, alpha, &fg);
+            if (gfx_result::success != r) {
+                return r;
+            }
+            r = convert_palette_from(destination, fg, &px);
+        }
         if (gfx_result::success != r) {
             return r;
         }
@@ -493,16 +543,6 @@ gfx_result resample(TargetType& target) {
     }
     return gfx_result::success;
 }
-static inline uint32_t pixel_byte_mul32(uint32_t x, uint32_t a) {
-    uint32_t t = (x & 0xff00ff) * a;
-    t = (t + ((t >> 8) & 0xff00ff) + 0x800080) >> 8;
-    t &= 0xff00ff;
-    x = ((x >> 8) & 0xff00ff) * a;
-    x = (x + ((x >> 8) & 0xff00ff) + 0x800080);
-    x &= 0xff00ff00;
-    x |= t;
-    return x;
-}
 
 namespace helpers {
 // floor/ceil integer division for any sign of numerator and a nonzero divisor
@@ -692,25 +732,6 @@ gfx_result aa_row_impl(aa_row_rgb24, Destination& destination, spoint16 location
     return gfx_result::success;
 }
 
-// Porter-Duff "over" for straight (non-premultiplied) rgba8888 held as
-// R<<24|G<<16|B<<8|A. fg is the color with A = 255, a its effective alpha
-// (1..254). An opaque destination is the plain lerp; a transparent one just
-// takes the color with alpha a; anything else is the full composite.
-static inline uint32_t rgba32_over(uint32_t fg, uint32_t bg, uint32_t a) {
-    const uint32_t ba = bg & 0xFFu;
-    if (ba == 255u) return pixel_byte_mul32(bg, 255u - a) + pixel_byte_mul32(fg, a);
-    if (ba == 0u) return (fg & 0xFFFFFF00u) | a;
-    const uint32_t fw = a * 255u;           // fg weight, x255
-    const uint32_t bw = ba * (255u - a);    // bg weight, x255
-    const uint32_t tw = fw + bw;            // out alpha, x255 (> 0)
-    const uint32_t half = tw >> 1;
-    uint32_t out = (tw + 127u) / 255u;
-    for (int sh = 8; sh <= 24; sh += 8) {
-        const uint32_t fc = (fg >> sh) & 0xFFu, bc = (bg >> sh) & 0xFFu;
-        out |= ((fc * fw + bc * bw + half) / tw) << sh;
-    }
-    return out;
-}
 // ============================================================================
 // aa_row_rgba32 -- multi-span corrected
 // ============================================================================
@@ -793,7 +814,19 @@ gfx_result aa_row_impl(aa_row_generic, Destination& destination, spoint16 locati
                 (bgpx.native_value & px_mask) == cache_bg.native_value) {
                 dpx = cache_out;
             } else {
-                dpx = color.blend8(destination,bgpx, c8);
+                GFX_IF_CONSTEXPR(Destination::pixel_type::template has_channel_names<channel_name::A>::value) {
+                    // the destination has its own alpha: composite "over"
+                    // (blend8 averages every channel, alpha included)
+                    rgba_pixel<32> fg, bg;
+                    convert_palette_to(destination, color, &fg);
+                    convert_palette_to(destination, bgpx, &bg);
+                    fg.template channel<channel_name::A>(255);
+                    rgba_pixel<32> o;
+                    o.native_value = rgba32_over(fg.native_value, bg.native_value, c8);
+                    convert_palette_from(destination, o, &dpx);
+                } else {
+                    dpx = color.blend8(destination,bgpx, c8);
+                }
                 cache_bg.native_value = bgpx.native_value & px_mask;
                 cache_c8 = (uint16_t)c8; cache_out = dpx;
             }

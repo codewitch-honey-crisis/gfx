@@ -490,36 +490,17 @@ class xdraw_bitmap {
                 return draw_bitmap_impl(destination, dest_rect, source, source_rect, resize_type, transparent_color, clip);
             }
 
-            rect16 dr;
-            if (!draw_translate_adjust(dest_rect, &dr))
-                return gfx_result::success;  // whole thing is offscreen
-            point16 loc(0, 0);
-            rect16 ccr;
-            if (nullptr != clip) {
-                if (!draw_translate_adjust(*clip, &ccr))
-                    return gfx_result::success;  // clip rect is off screen
-                dr = dr.crop(ccr);
+            // the area that lands, and where in the source it starts: cropping
+            // the destination's left or top (offscreen or clipped) moves the
+            // source start by the same amount. (This used to leave the source
+            // start alone when the clip cropped, so each clipped piece showed
+            // the source's top-left corner again.)
+            rect_info ri;
+            if (!venn_rects(destination.dimensions(), dest_rect, source.dimensions(), source_rect, clip, &ri)) {
+                return gfx_result::success;
             }
-
-            size16 dim(dr.width(), dr.height());
-            if (dim.width > source_rect.width())
-                dim.width = source_rect.width();
-            if (dim.height > source_rect.height())
-                dim.height = source_rect.height();
-            if (0 > dest_rect.x1) {
-                loc.x = -dest_rect.x1;
-                if (nullptr == clip)
-                    dim.width += dest_rect.x1;
-            }
-            if (0 > dest_rect.y1) {
-                loc.y = -dest_rect.y1;
-                if (nullptr == clip)
-                    dim.height += dest_rect.y1;
-            }
-            loc.x += source_rect.left();
-            loc.y += source_rect.top();
-            rect16 r = rect16(loc, dim);
-            return draw_bmp_caps_helper<Destination, Source, Destination::caps::copy_from, Source::caps::copy_to, Destination::caps::blt, Source::caps::blt>::do_draw(destination, source, r, dr.top_left());
+            const rect16 r(ri.src_loc, size16((uint16_t)ri.width, (uint16_t)ri.height));
+            return draw_bmp_caps_helper<Destination, Source, Destination::caps::copy_from, Source::caps::copy_to, Destination::caps::blt, Source::caps::blt>::do_draw(destination, source, r, ri.dst_loc);
         }
     };
     template <typename Destination, typename Source, bool BltSpanDst, bool BltSpanSrc>

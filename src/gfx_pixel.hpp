@@ -1595,10 +1595,21 @@ struct max_channel_depth<T, ChannelTraits...> {
 // exhaustively for every alpha depth 1..8, every alpha value, and every pair
 // of channel values 0..255. That avoids software double precision math per
 // pixel on MCUs without a double FPU. Every other case uses the double path.
+// Porter-Duff "over" for a destination that has its own alpha: *result holds
+// the source color (its alpha is replaced by ratio, the source's opacity),
+// background is the destination pixel. The result's alpha grows
+// (a + b * (1 - a)) and its color is the alpha weighted mix, instead of every
+// channel, alpha included, being averaged as a plain blend does. Done in
+// 8 bits per channel.
+template <typename PixelType, typename Real>
+constexpr static inline gfx_result alpha_over(PixelType* result, const PixelType& background, Real ratio);
 template <typename PixelType, size_t SourceAlphaDepth>
 struct alpha_composite {
     template <typename Real>
-    static gfx_result go(PixelType* result, const PixelType& background, Real ratio) {
+    constexpr static gfx_result go(PixelType* result, const PixelType& background, Real ratio) {
+        GFX_IF_CONSTEXPR(PixelType::has_alpha) {
+            return alpha_over(result, background, ratio);
+        }
         return result->blend(background, ratio, result);
     }
 };
@@ -1610,7 +1621,7 @@ struct alpha_composite<pixel<ChannelTraits...>, SourceAlphaDepth> {
                                        SourceAlphaDepth <= 8 &&
                                        max_channel_depth<ChannelTraits...>::value <= 8;
     template <typename Real>
-    static gfx_result go(pixel_type* result, const pixel_type& background, Real ratio) {
+    constexpr static gfx_result go(pixel_type* result, const pixel_type& background, Real ratio) {
         GFX_IF_CONSTEXPR(fast) {
             const float r = (float)ratio;
             if (r == 1.0f) return gfx_result::success;  // result already holds the source
@@ -1621,6 +1632,9 @@ struct alpha_composite<pixel<ChannelTraits...>, SourceAlphaDepth> {
             const pixel_type lhs = *result;
             pixel_blend_impl<pixel_type, 0, ChannelTraits...>::blend_valf(lhs, background, r, result);
             return gfx_result::success;
+        }
+        GFX_IF_CONSTEXPR(pixel_type::has_alpha) {
+            return alpha_over(result, background, ratio);
         }
         return result->blend(background, ratio, result);
     }
@@ -1639,6 +1653,9 @@ constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* re
         } else {
             result->native_value = source.native_value;
             // now blend it
+            GFX_IF_CONSTEXPR(PixelTypeRhs::has_alpha) {
+                return helpers::alpha_over(result, *background, source.opacity());
+            }
             return result->blend(*background, source.opacity(), result);
         }
     }
@@ -2504,6 +2521,35 @@ constexpr static inline gfx_result convert(PixelTypeLhs source, PixelTypeRhs* re
     // TODO: Add any additional metachannel processing (like alpha above) here
     return gfx_result::not_supported;
 }
+
+namespace helpers {
+template <typename PixelType, typename Real>
+constexpr static inline gfx_result alpha_over(PixelType* result, const PixelType& background, Real ratio) {
+    if (ratio >= (Real)1) return gfx_result::success;  // opaque source: result already holds it
+    rgba_pixel<32> s, b;
+    gfx_result r = convert(*result, &s);
+    if (gfx_result::success != r) return r;
+    r = convert(background, &b);
+    if (gfx_result::success != r) return r;
+    long sa = (long)((double)ratio * 255.0 + 0.5);
+    if (sa <= 0) {
+        result->native_value = background.native_value;
+        return gfx_result::success;
+    }
+    if (sa > 255) sa = 255;
+    const uint32_t ba = (uint32_t)b.template channel<channel_name::A>();
+    const uint32_t fw = (uint32_t)sa * 255u;          // source weight, x255
+    const uint32_t bw = ba * (255u - (uint32_t)sa);   // destination weight, x255
+    const uint32_t tw = fw + bw;                       // result alpha, x255 (> 0)
+    const uint32_t half = tw >> 1;
+    rgba_pixel<32> o;
+    o.template channel<channel_name::R>((fw * s.template channel<channel_name::R>() + bw * b.template channel<channel_name::R>() + half) / tw);
+    o.template channel<channel_name::G>((fw * s.template channel<channel_name::G>() + bw * b.template channel<channel_name::G>() + half) / tw);
+    o.template channel<channel_name::B>((fw * s.template channel<channel_name::B>() + bw * b.template channel<channel_name::B>() + half) / tw);
+    o.template channel<channel_name::A>((tw + 127u) / 255u);
+    return convert(o, result);
+}
+}  // namespace helpers
 // converts a pixel to the destination pixel type. background is optional and is for alpha blending
 template <typename PixelTypeLhs, typename PixelTypeRhs>
 constexpr inline static PixelTypeRhs convert(PixelTypeLhs lhs, const PixelTypeRhs* background = nullptr) {

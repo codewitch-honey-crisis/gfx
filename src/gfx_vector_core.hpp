@@ -54,6 +54,12 @@ private:
 
 typedef gfx_result(*vector_on_write_callback_type)(const rect16& bounds, vector_pixel color, void* state);
 typedef gfx_result(*vector_on_read_callback_type)(point16 location, vector_pixel* out_color, void* state);
+// Blends a horizontal run of one solid color into the target: length pixels
+// starting at (x, y), in the target's coordinates. color is the straight (not
+// premultiplied) paint color; alpha is the blend factor for the whole run
+// (span coverage times the color's alpha, 0..255). Used by the canvas for
+// solid paint with source-over; see canvas::solid_span_blender().
+typedef void(*vector_on_solid_span_callback_type)(int16_t x, int16_t y, uint16_t length, uint8_t alpha, vector_pixel color, void* state);
 
 enum struct paint_type {
     none = 0,

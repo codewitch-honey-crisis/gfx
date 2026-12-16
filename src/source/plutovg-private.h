@@ -49,6 +49,16 @@ typedef enum {
     PLUTOVG_GRADIENT_TYPE_RADIAL
 } plutovg_gradient_type_t;
 
+// GFX_GRADIENT_TABLE_SIZE: entries in a gradient's color table (2..1024).
+// The table lives inside the gradient paint's own allocation (no extra
+// allocation); fewer entries make that allocation smaller and build faster,
+// at the cost of visible banding below about 256 (64 was the old size).
+#ifndef GFX_GRADIENT_TABLE_SIZE
+#define GFX_GRADIENT_TABLE_SIZE 256
+#endif
+#if GFX_GRADIENT_TABLE_SIZE < 2 || GFX_GRADIENT_TABLE_SIZE > 1024
+#error "GFX_GRADIENT_TABLE_SIZE must be between 2 and 1024"
+#endif
 typedef struct {
     plutovg_paint_t base;
     plutovg_gradient_type_t type;
@@ -57,6 +67,11 @@ typedef struct {
     plutovg_gradient_stop_t* stops;
     int nstops;
     float values[6];
+    // color table, after the stops in the same allocation. Built on first
+    // use, rebuilt only if the opacity it was built for changes.
+    uint32_t* colortable;
+    float colortable_opacity;
+    int colortable_valid;
 } plutovg_gradient_paint_t;
 
 typedef struct {
@@ -146,6 +161,8 @@ struct plutovg_canvas {
     ::gfx::on_direct_read_callback_type direct_on_read;
     ::gfx::on_direct_write_callback_type direct_on_write;
     ::gfx::blt_span* direct;
+    ::gfx::vector_on_solid_span_callback_type solid_span;
+    void* solid_span_state;
     plutovg_path_t* path;
     plutovg_state_t* state;
     plutovg_state_t* freed_state;

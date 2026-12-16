@@ -389,7 +389,8 @@ plutovg_paint_t* plutovg_paint_create_color(const plutovg_color_t* color,void*(*
 
 static plutovg_gradient_paint_t* plutovg_gradient_create(plutovg_gradient_type_t type, plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const ::gfx::matrix* matrix,void*(*allocator)(size_t))
 {
-    plutovg_gradient_paint_t* gradient = (plutovg_gradient_paint_t*)plutovg_paint_create(PLUTOVG_PAINT_TYPE_GRADIENT, sizeof(plutovg_gradient_paint_t) + nstops * sizeof(plutovg_gradient_stop_t),allocator);
+    // one allocation: the paint, its stops, then its color table
+    plutovg_gradient_paint_t* gradient = (plutovg_gradient_paint_t*)plutovg_paint_create(PLUTOVG_PAINT_TYPE_GRADIENT, sizeof(plutovg_gradient_paint_t) + nstops * sizeof(plutovg_gradient_stop_t) + GFX_GRADIENT_TABLE_SIZE * sizeof(uint32_t),allocator);
     if(gradient==nullptr) {
         return nullptr;
     }
@@ -398,6 +399,9 @@ static plutovg_gradient_paint_t* plutovg_gradient_create(plutovg_gradient_type_t
     gradient->matrix = matrix ? *matrix : ::gfx::matrix::create_identity();
     gradient->stops = (plutovg_gradient_stop_t*)(gradient + 1);
     gradient->nstops = nstops;
+    gradient->colortable = (uint32_t*)(gradient->stops + nstops);
+    gradient->colortable_opacity = 0.f;
+    gradient->colortable_valid = 0;
 
     float prev_offset = 0.f;
     for(int i = 0; i < nstops; ++i) {
@@ -413,6 +417,7 @@ static plutovg_gradient_paint_t* plutovg_gradient_create(plutovg_gradient_type_t
 plutovg_paint_t* plutovg_paint_create_linear_gradient(float x1, float y1, float x2, float y2, plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const ::gfx::matrix* matrix,void*(*allocator)(size_t))
 {
     plutovg_gradient_paint_t* gradient = (plutovg_gradient_paint_t*)plutovg_gradient_create(PLUTOVG_GRADIENT_TYPE_LINEAR, spread, stops, nstops, matrix,allocator);
+    if(gradient==nullptr) return nullptr;
     gradient->values[0] = x1;
     gradient->values[1] = y1;
     gradient->values[2] = x2;
@@ -423,6 +428,7 @@ plutovg_paint_t* plutovg_paint_create_linear_gradient(float x1, float y1, float 
 plutovg_paint_t* plutovg_paint_create_radial_gradient(float cx, float cy, float cr, float fx, float fy, float fr, plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const ::gfx::matrix* matrix,void*(*allocator)(size_t))
 {
     plutovg_gradient_paint_t* gradient = (plutovg_gradient_paint_t*)plutovg_gradient_create(PLUTOVG_GRADIENT_TYPE_RADIAL, spread, stops, nstops, matrix,allocator);
+    if(gradient==nullptr) return nullptr;
     gradient->values[0] = cx;
     gradient->values[1] = cy;
     gradient->values[2] = cr;

@@ -7,11 +7,20 @@
 
 #include "plutovg-private.h"
 #include "plutovg-utils.h"
-#define COLOR_TABLE_SIZE 64
+// Gradient color table: entry i is the gradient's color at position
+// i / (COLOR_TABLE_SIZE - 1), premultiplied, and a pixel takes the nearest
+// entry. 256 entries resolve 8-bit color (a ramp across the whole gradient
+// changes by at most one level per entry), so gradients don't band, and hard
+// stops land within 1/255 of the gradient's length. (64 entries banded
+// visibly: 64 flat steps across any gradient.) The table (4 bytes per entry)
+// is part of the gradient paint's allocation, not the stack, and is built
+// once per paint.
+// (GFX_GRADIENT_TABLE_SIZE is defined in plutovg-private.h)
+#define COLOR_TABLE_SIZE GFX_GRADIENT_TABLE_SIZE
 typedef struct {
     ::gfx::matrix matrix;
     plutovg_spread_method_t spread;
-    uint32_t colortable[COLOR_TABLE_SIZE];
+    const uint32_t* colortable;
     union {
         struct {
             float x1, y1;
@@ -180,14 +189,18 @@ static inline int gradient_clamp(const gradient_data_t* gradient, int ipos) {
 
 #define FIXPT_BITS 8
 #define FIXPT_SIZE (1 << FIXPT_BITS)
+// fixed_pos: table position in FIXPT_BITS fixed point; rounds to the
+// nearest entry, after the spread method is applied
 static inline uint32_t gradient_pixel_fixed(const gradient_data_t* gradient,
                                             int fixed_pos) {
-    int ipos = (fixed_pos + (FIXPT_SIZE / 2)) >> FIXPT_BITS;
+    // arithmetic shift: floor for negative positions too
+    const int ipos = (fixed_pos + (FIXPT_SIZE / 2)) >> FIXPT_BITS;
     return gradient->colortable[gradient_clamp(gradient, ipos)];
 }
-
+// pos: gradient position, 0..1 over one period
 static inline uint32_t gradient_pixel(const gradient_data_t* gradient,
                                       float pos) {
+    // per pixel (radial): one multiply-add and a conversion, no libm calls
     int ipos = (int)(pos * (COLOR_TABLE_SIZE - 1) + 0.5f);
     return gradient->colortable[gradient_clamp(gradient, ipos)];
 }
@@ -228,7 +241,7 @@ static void fetch_linear_gradient(uint32_t* buffer,
             }
         } else {
             while (buffer < end) {
-                *buffer = gradient_pixel(gradient, t / COLOR_TABLE_SIZE);
+                *buffer = gradient_pixel(gradient, t / (COLOR_TABLE_SIZE - 1));
                 t += inc;
                 ++buffer;
             }
@@ -464,7 +477,7 @@ enum {
 };
 
 static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
-                        uint32_t solid,
+                        uint32_t solid, uint32_t straight,
                         const plutovg_span_buffer_t* span_buffer) {
     composition_params params;
     params.canvas = canvas;
@@ -489,6 +502,17 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
     const bool solid_replaces =
         (op == PLUTOVG_OPERATOR_SRC) ||
         (op == PLUTOVG_OPERATOR_SRC_OVER && plutovg_alpha(solid) == 255);
+    // The target's own solid span blender (draw::canvas registers one built on
+    // the draw:: row blenders for its pixel type). It blends straight into the
+    // target format, skipping the ARGB32 read/blend/convert-back round trip.
+    // It implements source-over; source with an opaque color is the same.
+    ::gfx::vector_on_solid_span_callback_type span_blend = canvas->solid_span;
+    if (span_blend != nullptr && !(op == PLUTOVG_OPERATOR_SRC_OVER ||
+                                   (op == PLUTOVG_OPERATOR_SRC && plutovg_alpha(solid) == 255))) {
+        span_blend = nullptr;
+    }
+    const uint32_t straight_alpha = plutovg_alpha(straight);
+    const ::gfx::vector_pixel straight_px(straight, true);
 
     // Process each span from the span buffer
     int count = span_buffer->spans.size;
@@ -506,6 +530,15 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                             ::gfx::rect16(x + offset_x, spans->y + offset_y,
                                           x + offset_x + length - 1, spans->y + offset_y),
                             px, params.canvas->callback_state);
+                    }
+                    ++spans;
+                    continue;
+                }
+                if (span_blend != nullptr) {
+                    const uint8_t a = (uint8_t)((spans->coverage * straight_alpha + 127) / 255);
+                    if (a != 0 && length > 0) {
+                        span_blend((int16_t)(x + offset_x), (int16_t)(spans->y + offset_y), (uint16_t)length,
+                                   a, straight_px, canvas->solid_span_state);
                     }
                     ++spans;
                     continue;
@@ -599,6 +632,15 @@ static void blend_solid(plutovg_canvas_t* canvas, plutovg_operator_t op,
                         } else {
                             for (size_t i = 0; i < n; ++i, d += pw) memcpy(d, solid_px, pw);
                         }
+                    }
+                    ++spans;
+                    continue;
+                }
+                if (span_blend != nullptr) {
+                    const uint8_t a = (uint8_t)((spans->coverage * straight_alpha + 127) / 255);
+                    if (a != 0 && length > 0) {
+                        span_blend((int16_t)(x + offset_x), (int16_t)(spans->y + offset_y), (uint16_t)length,
+                                   a, straight_px, canvas->solid_span_state);
                     }
                     ++spans;
                     continue;
@@ -1608,73 +1650,95 @@ static void plutovg_blend_color(plutovg_canvas_t* canvas,
                                 const plutovg_span_buffer_t* span_buffer) {
     plutovg_state_t* state = canvas->state;
     uint32_t solid = premultiply_color_with_opacity(color, state->opacity);
-    ;
-    uint32_t alpha = plutovg_alpha(solid);
+    // the same color, not premultiplied, for the target's span blender
+    const uint32_t sa = plutovg_alpha(solid);
+    const uint32_t straight = (sa << 24) |
+                              ((uint32_t)lroundf(plutovg_clamp(color->r, 0.f, 1.f) * 255) << 16) |
+                              ((uint32_t)lroundf(plutovg_clamp(color->g, 0.f, 1.f) * 255) << 8) |
+                              (uint32_t)lroundf(plutovg_clamp(color->b, 0.f, 1.f) * 255);
+    uint32_t alpha = sa;
     if (alpha == 255 && state->op == PLUTOVG_OPERATOR_SRC_OVER) {
-        blend_solid(canvas, PLUTOVG_OPERATOR_SRC, solid, span_buffer);
+        blend_solid(canvas, PLUTOVG_OPERATOR_SRC, solid, straight, span_buffer);
     } else {
-        blend_solid(canvas, state->op, solid, span_buffer);
+        blend_solid(canvas, state->op, solid, straight, span_buffer);
     }
 }
 
-static void plutovg_blend_gradient(plutovg_canvas_t* canvas,
+// fills gradient->colortable: entry i is the color at i/(COLOR_TABLE_SIZE-1)
+static void build_gradient_table(plutovg_gradient_paint_t* gradient, float opacity_in) {
+    uint32_t* table = gradient->colortable;
+    const int nstops = gradient->nstops;
+    const plutovg_gradient_stop_t* start = gradient->stops;
+    const plutovg_gradient_stop_t* last = start + nstops - 1;
+    const float opacity = opacity_in;
+    plutovg_color_t cc;
+    // straight (not premultiplied) colors with opacity, one per stop as the
+    // walk below reaches it
+    plutovg_color_init_argb32(&cc, start->color.native_value);
+    uint32_t curr_color = combine_color_with_opacity(&cc, opacity);
+    plutovg_color_init_argb32(&cc, last->color.native_value);
+    const uint32_t last_color = plutovg_premultiply_argb(combine_color_with_opacity(&cc, opacity));
+    int seg = 0;  // stops[seg] .. stops[seg+1] holds the current position
+    int inv_seg = -1;
+    float inv_len = 0.f;
+    uint32_t next_color = curr_color;
+    if (nstops > 1) {
+        plutovg_color_init_argb32(&cc, start[1].color.native_value);
+        next_color = combine_color_with_opacity(&cc, opacity);
+    }
+    for (int pos = 0; pos < COLOR_TABLE_SIZE; ++pos) {
+        const float fpos = (float)pos / (float)(COLOR_TABLE_SIZE - 1);
+        if (fpos <= start->offset) {
+            table[pos] = plutovg_premultiply_argb(curr_color);
+            continue;
+        }
+        if (fpos >= last->offset) {
+            table[pos] = last_color;
+            continue;
+        }
+        // advance to the segment containing fpos (stops are sorted; equal
+        // offsets make a hard edge, and are skipped over here)
+        while (seg + 1 < nstops - 1 && fpos >= start[seg + 1].offset) {
+            ++seg;
+            curr_color = next_color;
+            plutovg_color_init_argb32(&cc, start[seg + 1].color.native_value);
+            next_color = combine_color_with_opacity(&cc, opacity);
+        }
+        if (seg != inv_seg) {
+            // one divide per segment, not per entry
+            const float span = start[seg + 1].offset - start[seg].offset;
+            inv_len = span > 0.f ? 255.f / span : 0.f;
+            inv_seg = seg;
+        }
+        float fd = (fpos - start[seg].offset) * inv_len;  // 0..255
+        fd = plutovg_clamp(fd, 0.f, 255.f);
+        const uint32_t dist = (uint32_t)(fd + 0.5f);
+        table[pos] = plutovg_premultiply_argb(
+            interpolate_pixel(curr_color, 255 - dist, next_color, dist));
+    }
+    
+    gradient->colortable_opacity = opacity_in;
+    gradient->colortable_valid = 1;
+}
+
+static bool plutovg_blend_gradient(plutovg_canvas_t* canvas,
                                    const plutovg_gradient_paint_t* gradient,
                                    const plutovg_span_buffer_t* span_buffer) {
-    if (gradient->nstops == 0) return;
+    if (gradient->nstops == 0) return true;
     plutovg_state_t* state = canvas->state;
     gradient_data_t data;
     data.spread = gradient->spread;
     data.matrix = gradient->matrix;
     data.matrix = data.matrix * state->matrix;
 
-    if (!::gfx::matrix::invert(data.matrix, &data.matrix)) return;
-    int i, pos = 0, nstops = gradient->nstops;
-    const plutovg_gradient_stop_t *curr, *next, *start, *last;
-    uint32_t curr_color, next_color, last_color;
-    uint32_t dist, idist;
-    float delta, t, incr, fpos;
-    float opacity = state->opacity;
-
-    start = gradient->stops;
-    curr = start;
-    plutovg_color_t cc;
-    plutovg_color_init_argb32(&cc, curr->color.native_value);
-    curr_color = combine_color_with_opacity(&cc, opacity);
-    data.colortable[pos++] = plutovg_premultiply_argb(curr_color);
-    incr = 1.f / COLOR_TABLE_SIZE;
-    fpos = 1.5f * incr;
-
-    while (fpos <= curr->offset) {
-        data.colortable[pos] = data.colortable[pos - 1];
-        ++pos;
-        fpos += incr;
+    if (!::gfx::matrix::invert(data.matrix, &data.matrix)) return true;
+    // the table is stored in the paint (see plutovg_gradient_create); build it
+    // the first time this paint is drawn, or if the opacity changed since
+    plutovg_gradient_paint_t* gp = (plutovg_gradient_paint_t*)gradient;
+    data.colortable = gp->colortable;
+    if (!gp->colortable_valid || gp->colortable_opacity != state->opacity) {
+        build_gradient_table(gp, state->opacity);
     }
-
-    for (i = 0; i < nstops - 1; i++) {
-        curr = (start + i);
-        next = (start + i + 1);
-        delta = 1.f / (next->offset - curr->offset);
-        plutovg_color_init_argb32(&cc, next->color.native_value);
-        next_color = combine_color_with_opacity(&cc, opacity);
-        while (fpos < next->offset && pos < COLOR_TABLE_SIZE) {
-            t = (fpos - curr->offset) * delta;
-            dist = (uint32_t)(255 * t);
-            idist = 255 - dist;
-            data.colortable[pos] = plutovg_premultiply_argb(
-                interpolate_pixel(curr_color, idist, next_color, dist));
-            ++pos;
-            fpos += incr;
-        }
-
-        curr_color = next_color;
-    }
-    last = start + nstops - 1;
-    plutovg_color_init_argb32(&cc, last->color.native_value);
-    last_color = premultiply_color_with_opacity(&cc, opacity);
-    for (; pos < COLOR_TABLE_SIZE; ++pos) {
-        data.colortable[pos] = last_color;
-    }
-    
     if (gradient->type == PLUTOVG_GRADIENT_TYPE_LINEAR) {
         data.values.linear.x1 = gradient->values[0];
         data.values.linear.y1 = gradient->values[1];
@@ -1690,6 +1754,7 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas,
         data.values.radial.fr = gradient->values[5];
         blend_radial_gradient(canvas, state->op, &data, span_buffer);
     }
+    return true;
 }
 
 static void plutovg_blend_texture(plutovg_canvas_t* canvas,
@@ -1744,7 +1809,8 @@ bool plutovg_blend(plutovg_canvas_t* canvas,
         plutovg_blend_color(canvas, &solid->color, span_buffer);
     } else if (paint->type == PLUTOVG_PAINT_TYPE_GRADIENT) {
         plutovg_gradient_paint_t* gradient = (plutovg_gradient_paint_t*)(paint);
-        plutovg_blend_gradient(canvas, gradient, span_buffer);
+        // false only when the color table can't be allocated
+        if (!plutovg_blend_gradient(canvas, gradient, span_buffer)) return false;
     } else {
         plutovg_texture_paint_t* texture = (plutovg_texture_paint_t*)(paint);
         plutovg_blend_texture(canvas, texture, span_buffer);

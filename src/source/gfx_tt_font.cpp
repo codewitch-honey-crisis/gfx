@@ -1,3 +1,4 @@
+#include <string.h>
 #include <gfx_tt_font.hpp>
 // compiles the one copy of stb_truetype that GFX uses (see gfx_stb_truetype.h)
 #define GFX_STBTT_IMPLEMENTATION
@@ -95,6 +96,14 @@ void tt_font::size(float size, font_size_units units) {
     }
     set_size();
 }
+uint32_t tt_font::cache_stamp() const {
+    // glyphs depend on the scale (size and units) and on which font data is
+    // loaded; fold them into one value
+    uint32_t bits;
+    memcpy(&bits,&m_scale,sizeof(bits));
+    const uintptr_t info = (uintptr_t)m_info;
+    return (bits ^ (uint32_t)info ^ (uint32_t)(info >> 16) * 2654435761u) | 1u;
+}
 bool tt_font::initialized() const {
     return m_info!=nullptr;
 }
@@ -114,6 +123,7 @@ gfx_result tt_font::on_measure(int32_t codepoint1,int32_t codepoint2, font_glyph
     }
     out_glyph_info->glyph_index1 = g1;
     uint32_t g2 = 0;
+    out_glyph_info->glyph_index2 = 0;
     if(codepoint2!=0) {
         g2 = stbtt_FindGlyphIndex((stbtt_fontinfo*)m_info,codepoint2);
         if(g2==0) {

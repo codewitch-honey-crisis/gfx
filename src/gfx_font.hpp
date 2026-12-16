@@ -19,14 +19,16 @@ namespace gfx {
         em = 0,
         px = 1
     };
+    typedef struct {
+        int accessed;
+        size16 dimensions;
+        uint8_t* data;
+    } font_draw_cache_entry_t;
+    using font_draw_cache_map_t = data::simple_fixed_map<int32_t,font_draw_cache_entry_t,32>;
     typedef gfx_result(*font_draw_callback)(spoint16 location,const const_bitmap<alpha_pixel<8>>& glyph_icon, void* state);
     class font_draw_cache {
-        typedef struct {
-            int accessed;
-            size16 dimensions;
-            uint8_t* data;
-        } cache_entry_t;
-        using map_t = data::simple_fixed_map<int32_t,cache_entry_t,32>;
+        using cache_entry_t = font_draw_cache_entry_t;
+        using map_t = font_draw_cache_map_t;
         void*(*m_allocator)(size_t);
         void*(*m_reallocator)(void*,size_t);
         void(*m_deallocator)(void*);
@@ -36,6 +38,9 @@ namespace gfx {
         size_t m_memory_size;
         size_t m_max_memory_size;
         size_t m_max_entries;
+        // the font (and its size) the entries were made for
+        const void* m_owner;
+        uint32_t m_owner_stamp;
         font_draw_cache(const font_draw_cache& rhs)=delete;
         font_draw_cache& operator=(const font_draw_cache& rhs)=delete;
         static int hash_function(const int32_t& key); 
@@ -56,6 +61,11 @@ namespace gfx {
         gfx_result add(int32_t codepoint, size16 dimensions, const uint8_t* data);
         gfx_result find(int32_t codepoint, size16* out_dimensions, uint8_t ** out_bitmap);
         void clear();
+        // Makes sure the entries belong to the given font at its current size
+        // (font::cache_stamp()); if not, the cache is cleared and rebound.
+        // font::draw() and font::measure() call this, so a cache can be
+        // shared between fonts or kept across a size change.
+        void validate(const void* font, uint32_t stamp);
         gfx_result initialize();
         bool initialized() const;
         void deinitialize();
@@ -81,6 +91,9 @@ namespace gfx {
         size_t m_memory_size;
         size_t m_max_memory_size;
         size_t m_max_entries;
+        // the font (and its size) the entries were made for
+        const void* m_owner;
+        uint32_t m_owner_stamp;
         font_measure_cache(const font_measure_cache& rhs)=delete;
         font_measure_cache& operator=(const font_measure_cache& rhs)=delete;
         static int hash_function(const key_t& key); 
@@ -102,6 +115,11 @@ namespace gfx {
         gfx_result add(int32_t codepoint1, int32_t codepoint2, const font_glyph_info& data);
         gfx_result find(int32_t codepoint1, int32_t codepoint2, font_glyph_info* out_glyph_info);
         void clear();
+        // Makes sure the entries belong to the given font at its current size
+        // (font::cache_stamp()); if not, the cache is cleared and rebound.
+        // font::draw() and font::measure() call this, so a cache can be
+        // shared between fonts or kept across a size change.
+        void validate(const void* font, uint32_t stamp);
         gfx_result initialize();
         bool initialized() const;
         void deinitialize();
@@ -161,6 +179,10 @@ namespace gfx {
         virtual uint16_t line_height() const = 0;
         virtual uint16_t line_advance() const = 0;
         virtual uint16_t base_line() const = 0;
+        // Identifies everything about this font that changes how its glyphs
+        // measure or draw (its size, say), so attached caches can tell when
+        // their entries are stale. Fonts with a fixed size can return 0.
+        virtual uint32_t cache_stamp() const { return 0; }
     public:
         gfx_result measure(uint16_t max_width,const text_handle text, size_t text_data_len, size16* out_area, uint16_t tab_width = 4, const text_encoder& encoding = text_encoding::utf8, font_measure_cache* cache = nullptr) const;
         gfx_result draw(const srect16& bounds, const text_handle text,size_t text_data_len, font_draw_callback callback, void* callback_state=nullptr,  uint16_t tab_width = 4, const text_encoder& encoding = text_encoding::utf8, font_draw_cache* draw_cache = nullptr, font_measure_cache* measure_cache = nullptr) const;

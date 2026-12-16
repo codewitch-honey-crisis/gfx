@@ -692,6 +692,25 @@ gfx_result aa_row_impl(aa_row_rgb24, Destination& destination, spoint16 location
     return gfx_result::success;
 }
 
+// Porter-Duff "over" for straight (non-premultiplied) rgba8888 held as
+// R<<24|G<<16|B<<8|A. fg is the color with A = 255, a its effective alpha
+// (1..254). An opaque destination is the plain lerp; a transparent one just
+// takes the color with alpha a; anything else is the full composite.
+static inline uint32_t rgba32_over(uint32_t fg, uint32_t bg, uint32_t a) {
+    const uint32_t ba = bg & 0xFFu;
+    if (ba == 255u) return pixel_byte_mul32(bg, 255u - a) + pixel_byte_mul32(fg, a);
+    if (ba == 0u) return (fg & 0xFFFFFF00u) | a;
+    const uint32_t fw = a * 255u;           // fg weight, x255
+    const uint32_t bw = ba * (255u - a);    // bg weight, x255
+    const uint32_t tw = fw + bw;            // out alpha, x255 (> 0)
+    const uint32_t half = tw >> 1;
+    uint32_t out = (tw + 127u) / 255u;
+    for (int sh = 8; sh <= 24; sh += 8) {
+        const uint32_t fc = (fg >> sh) & 0xFFu, bc = (bg >> sh) & 0xFFu;
+        out |= ((fc * fw + bc * bw + half) / tw) << sh;
+    }
+    return out;
+}
 // ============================================================================
 // aa_row_rgba32 -- multi-span corrected
 // ============================================================================
@@ -733,7 +752,7 @@ gfx_result aa_row_impl(aa_row_rgba32, Destination& destination, spoint16 locatio
                 if (bg == cache_bg && (uint32_t)a == cache_a) {
                     out = cache_out;
                 } else {
-                    out = pixel_byte_mul32(bg, 255 - a) + pixel_byte_mul32(fg, a);
+                    out = rgba32_over(fg, bg, (uint32_t)a);
                     cache_bg = bg; cache_a = (uint32_t)a; cache_out = out;
                 }
             }

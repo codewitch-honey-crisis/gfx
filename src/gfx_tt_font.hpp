@@ -31,6 +31,7 @@ namespace gfx {
         virtual uint16_t line_height() const override;
         virtual uint16_t line_advance() const override;
         virtual uint16_t base_line() const override;
+        virtual uint32_t cache_stamp() const override;
     };
 }
 #endif // HTCW_GFX_TT_FONT_HPP

@@ -3,103 +3,48 @@ using namespace gfx;
 int font_draw_cache::hash_function(const int32_t& key) {
     return (int)(key+5);
 }
+// removes the least recently used glyph. false if there wasn't one
+static bool font_draw_cache_remove_lru(font_draw_cache_map_t& cache, size_t& memory_size, void(*deallocator)(void*)) {
+    const size_t n = cache.size();
+    if(n==0) return false;
+    font_draw_cache_map_t::value_type* lru = nullptr;
+    for(size_t i = 0;i<n;++i) {
+        font_draw_cache_map_t::value_type* v = cache.at(i);
+        if(v!=nullptr && (lru==nullptr || v->value.accessed<lru->value.accessed)) {
+            lru = v;
+        }
+    }
+    if(lru==nullptr) return false;
+    const size_t sz = (size_t)lru->value.dimensions.width*lru->value.dimensions.height + sizeof(font_draw_cache_entry_t)+sizeof(int32_t);
+    memory_size = memory_size>sz?memory_size-sz:0;
+    if(lru->value.data!=nullptr) deallocator(lru->value.data);
+    const int32_t k = lru->key;
+    cache.remove(k);
+    return true;
+}
 void font_draw_cache::expire_memory(size_t new_data_size) {
     while(m_cache.size() && (m_memory_size+new_data_size)>m_max_memory_size) {
-        int min = -1;
-        size_t sz;
-        uint8_t* data;
-        map_t::key_type k;
-        for(size_t i = 0;i<m_cache.size();++i) {
-            map_t::value_type& v = *m_cache.at(i);
-            if(min==-1 || v.value.accessed<min) {
-                min = v.value.accessed;
-                k=v.key;
-                sz = v.value.dimensions.width*v.value.dimensions.height + sizeof(cache_entry_t)+sizeof(int32_t);
-                data = v.value.data;
-            }  
-        }
-        if(min==-1) {
-            break;
-        }
-        m_memory_size-=sz;
-        free(data);
-        m_cache.remove(k);   
+        if(!font_draw_cache_remove_lru(m_cache,m_memory_size,m_deallocator)) break;
     }
     if(!m_cache.size()) {
         m_accessed=-1;
     }
 }
 void font_draw_cache::expire_item() {
-    if(m_cache.size()) {
-        int min = -1;
-        size_t sz=0;
-        uint8_t* data=nullptr;
-        map_t::key_type k;
-        for(size_t i = 0;i<m_cache.size();++i) {
-            map_t::value_type& v = *m_cache.at(i);
-            if(min==-1 || v.value.accessed<min) {
-                min = v.value.accessed;
-                k=v.key;
-                sz = v.value.dimensions.width*v.value.dimensions.height + sizeof(cache_entry_t)+sizeof(int32_t);
-                data = v.value.data;
-                break;
-            }  
-        }
-        m_memory_size-=sz;
-        if(data!=nullptr) free(data);
-        m_cache.remove(k);
-        if(!m_cache.size()) {
-            m_accessed=-1;
-        }
+    font_draw_cache_remove_lru(m_cache,m_memory_size,m_deallocator);
+    if(!m_cache.size()) {
+        m_accessed=-1;
     }
 }
 void font_draw_cache::reduce(int new_size, int new_items) {
     if(new_size>-1) {
         while(m_cache.size() && m_memory_size>(size_t)new_size) {
-            int min = -1;
-            size_t sz;
-            map_t::key_type k;
-            uint8_t* data;
-            for(size_t i = 0;i<m_cache.size();++i) {
-                map_t::value_type& v = *m_cache.at(i);
-                data = v.value.data;
-                if(min==-1 || v.value.accessed<min) {
-                    min = v.value.accessed;
-                    k=v.key;
-                    sz = v.value.dimensions.width*v.value.dimensions.height + sizeof(cache_entry_t)+sizeof(int32_t);
-                    break;
-                }
-            }
-            if(min==-1) {
-                break;
-            }
-            m_memory_size-=sz;
-            free(data);
-            m_cache.remove(k);   
+            if(!font_draw_cache_remove_lru(m_cache,m_memory_size,m_deallocator)) break;
         }
     }
     if(new_items>-1) {
         while(m_cache.size() >(size_t)new_items) {
-            int min = -1;
-            size_t sz;
-            map_t::key_type k;
-            uint8_t* data;
-            for(size_t i = 0;i<m_cache.size();++i) {
-                map_t::value_type& v = *m_cache.at(i);
-                data = v.value.data;
-                if(min==-1 || v.value.accessed<min) {
-                    min = v.value.accessed;
-                    k=v.key;
-                    sz = v.value.dimensions.width*v.value.dimensions.height + sizeof(cache_entry_t)+sizeof(int32_t);
-                    break;
-                }
-            }
-            if(min==-1) {
-                break;
-            }
-            m_memory_size-=sz;
-            free(data);
-            m_cache.remove(k);   
+            if(!font_draw_cache_remove_lru(m_cache,m_memory_size,m_deallocator)) break;
         }
     }
     if(!m_cache.size()) {
@@ -115,16 +60,23 @@ font_draw_cache::font_draw_cache(void*(allocator)(size_t), void*(reallocator)(vo
                                 m_cache(hash_function,allocator,reallocator,deallocator),
                                 m_memory_size(0), 
                                 m_max_memory_size(0),
-                                m_max_entries(0) {}
+                                m_max_entries(0),
+                                m_owner(nullptr),
+                                m_owner_stamp(0) {}
 font_draw_cache::font_draw_cache(font_draw_cache&& rhs) : m_allocator(rhs.m_allocator),
                                 m_reallocator(rhs.m_reallocator),
                                 m_deallocator(rhs.m_deallocator),
                                 m_initialized(rhs.m_initialized),
                                 m_accessed(rhs.m_accessed),
-                                m_cache(rhs.m_cache),
+                                m_cache(helpers::gfx_move(rhs.m_cache)),
                                 m_memory_size(rhs.m_memory_size), 
                                 m_max_memory_size(rhs.m_max_memory_size),
-                                m_max_entries(rhs.m_max_entries) {
+                                m_max_entries(rhs.m_max_entries),
+                                m_owner(rhs.m_owner),
+                                m_owner_stamp(rhs.m_owner_stamp) {
+    rhs.m_memory_size = 0;
+    rhs.m_accessed = -1;
+    rhs.m_initialized = false;
 }
 font_draw_cache::~font_draw_cache() {
     deinitialize();
@@ -140,6 +92,11 @@ font_draw_cache& font_draw_cache::operator=(font_draw_cache&& rhs) {
     m_memory_size=rhs.m_memory_size;
     m_max_memory_size=rhs.m_max_memory_size;
     m_max_entries = rhs.m_max_entries;
+    m_owner = rhs.m_owner;
+    m_owner_stamp = rhs.m_owner_stamp;
+    rhs.m_memory_size = 0;
+    rhs.m_accessed = -1;
+    rhs.m_initialized = false;
     return *this;
 }
 size_t font_draw_cache::max_memory_size() const {
@@ -191,6 +148,15 @@ void font_draw_cache::clear() {
     m_accessed=-1;
     m_memory_size=0;
 }
+void font_draw_cache::validate(const void* font, uint32_t stamp) {
+    if(font!=m_owner || stamp!=m_owner_stamp) {
+        if(m_cache.size()) {
+            clear();
+        }
+        m_owner = font;
+        m_owner_stamp = stamp;
+    }
+}
 gfx::gfx_result font_draw_cache::initialize() {
     m_accessed=-1;
     m_memory_size=0;
@@ -205,10 +171,13 @@ void font_draw_cache::deinitialize() {
     m_initialized= false;
 }
 gfx_result font_draw_cache::add(int32_t codepoint, size16 dimensions, const uint8_t* data) {
-    size_t sz = dimensions.width*dimensions.height;
-    if(sz==0) {
+    const size_t data_size = (size_t)dimensions.width*dimensions.height;
+    if(data_size==0) {
         return gfx_result::invalid_argument;
     }
+    // sz is what the entry counts against max_memory_size; only the glyph
+    // itself is allocated and copied
+    size_t sz = data_size;
     sz+=sizeof(cache_entry_t);
     sz+=sizeof(int32_t);
     if(m_max_memory_size>0 && sz>m_max_memory_size) {
@@ -231,11 +200,11 @@ gfx_result font_draw_cache::add(int32_t codepoint, size16 dimensions, const uint
         return gfx_result::out_of_memory;
     }
     cache_entry_t entry;
-    entry.data = (uint8_t*)m_allocator(sz);
+    entry.data = (uint8_t*)m_allocator(data_size);
     if(entry.data==nullptr) {
         return gfx_result::out_of_memory;
     }
-    memcpy(entry.data,data,sz);
+    memcpy(entry.data,data,data_size);
     entry.dimensions = dimensions;
     ++m_accessed;
     entry.accessed = m_accessed;
@@ -248,12 +217,15 @@ gfx_result font_draw_cache::add(int32_t codepoint, size16 dimensions, const uint
 }
 
 int font_measure_cache::hash_function(const key_t& key) {
-    int result = 0;
-    const uint8_t* k = key.value;
+    // FNV-1a over the codepoint pair. (OR-ing the inverted bytes, as before,
+    // gave nearly every pair the same hash, so the whole cache sat in one
+    // bucket and every lookup scanned all of it.)
+    uint32_t h = 2166136261u;
     for(int i = 0;i<8;++i) {
-        result|=~*(k++);
+        h ^= key.value[i];
+        h *= 16777619u;
     }
-    return result+5;
+    return (int)(h & 0x7FFFFFFFu);
 }
 void font_measure_cache::make_key(int32_t codepoint1, int32_t codepoint2, key_t* key) {
     memcpy(key->value,&codepoint1,sizeof(int32_t));
@@ -359,16 +331,23 @@ font_measure_cache::font_measure_cache(void*(allocator)(size_t), void*(reallocat
                                 m_cache(hash_function,allocator,reallocator,deallocator),
                                 m_memory_size(0), 
                                 m_max_memory_size(0),
-                                m_max_entries(0) {}
+                                m_max_entries(0),
+                                m_owner(nullptr),
+                                m_owner_stamp(0) {}
 font_measure_cache::font_measure_cache(font_measure_cache&& rhs) : m_allocator(rhs.m_allocator),
                                 m_reallocator(rhs.m_reallocator),
                                 m_deallocator(rhs.m_deallocator),
                                 m_initialized(rhs.m_initialized),
                                 m_accessed(rhs.m_accessed),
-                                m_cache(rhs.m_cache),
+                                m_cache(helpers::gfx_move(rhs.m_cache)),
                                 m_memory_size(rhs.m_memory_size), 
                                 m_max_memory_size(rhs.m_max_memory_size),
-                                m_max_entries(rhs.m_max_entries) {
+                                m_max_entries(rhs.m_max_entries),
+                                m_owner(rhs.m_owner),
+                                m_owner_stamp(rhs.m_owner_stamp) {
+    rhs.m_memory_size = 0;
+    rhs.m_accessed = -1;
+    rhs.m_initialized = false;
 }
 font_measure_cache::~font_measure_cache() {
     deinitialize();
@@ -384,6 +363,11 @@ font_measure_cache& font_measure_cache::operator=(font_measure_cache&& rhs) {
     m_memory_size=rhs.m_memory_size;
     m_max_memory_size=rhs.m_max_memory_size;
     m_max_entries = rhs.m_max_entries;
+    m_owner = rhs.m_owner;
+    m_owner_stamp = rhs.m_owner_stamp;
+    rhs.m_memory_size = 0;
+    rhs.m_accessed = -1;
+    rhs.m_initialized = false;
     return *this;
 }
 size_t font_measure_cache::max_memory_size() const {
@@ -433,6 +417,15 @@ void font_measure_cache::clear() {
     m_cache.clear();
     m_accessed=-1;
     m_memory_size=0;
+}
+void font_measure_cache::validate(const void* font, uint32_t stamp) {
+    if(font!=m_owner || stamp!=m_owner_stamp) {
+        if(m_cache.size()) {
+            clear();
+        }
+        m_owner = font;
+        m_owner_stamp = stamp;
+    }
 }
 gfx::gfx_result font_measure_cache::initialize() {
     m_accessed=-1;
@@ -488,6 +481,9 @@ gfx_result font::measure(uint16_t max_width,const text_handle text, size_t text_
     }
     if(cache!=nullptr&&!cache->initialized()) {
         cache = nullptr;
+    }
+    if(cache!=nullptr) {
+        cache->validate(this,cache_stamp());
     }
     const uint8_t* sz = (const uint8_t*)text;
     size_t len=text_length;
@@ -642,6 +638,11 @@ gfx_result font::draw(const gfx::srect16& bounds, const text_handle text, size_t
         // don't bother using it if it's disabled.
         measure_cache = nullptr;
     }
+    if(draw_cache!=nullptr || measure_cache!=nullptr) {
+        const uint32_t stamp = cache_stamp();
+        if(draw_cache!=nullptr) draw_cache->validate(this,stamp);
+        if(measure_cache!=nullptr) measure_cache->validate(this,stamp);
+    }
 
     uint8_t* buffer = nullptr;
     size_t buffer_size = 0;
@@ -771,10 +772,12 @@ gfx_result font::draw(const gfx::srect16& bounds, const text_handle text, size_t
                             buffer_size = bsize;
                         } else {
                             if(buffer_size<bsize) {
-                                buffer = (uint8_t*)realloc(buffer,bsize);
-                                if(buffer==nullptr) {
+                                uint8_t* nb = (uint8_t*)realloc(buffer,bsize);
+                                if(nb==nullptr) {
+                                    free(buffer);
                                     return gfx_result::out_of_memory;
                                 }
+                                buffer = nb;
                                 buffer_size = bsize;
                             }
                         }

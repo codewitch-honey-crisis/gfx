@@ -128,6 +128,8 @@ plutovg_canvas* plutovg_canvas_create(int width, int height, void*(*allocator)(s
     out_result->direct = NULL;
     out_result->direct_on_read = NULL;
     out_result->direct_on_write = NULL;
+    out_result->solid_span = NULL;
+    out_result->solid_span_state = NULL;
     out_result->direct_width = 0;
     out_result->direct_height = 0;
     plutovg_span_buffer_init(&out_result->clip_spans,allocator,reallocator,deallocator);
@@ -166,6 +168,10 @@ int plutovg_canvas_get_direct_offset_y(plutovg_canvas_t* canvas) {
     return canvas->direct_offset_y;
 }
 
+void plutovg_canvas_set_solid_span(plutovg_canvas_t* canvas, ::gfx::vector_on_solid_span_callback_type callback, void* state) {
+    canvas->solid_span = callback;
+    canvas->solid_span_state = state;
+}
 void plutovg_canvas_set_direct(plutovg_canvas_t* canvas, ::gfx::blt_span* direct, int offset_x, int offset_y, int width, int height, ::gfx::on_direct_read_callback_type on_read,::gfx::on_direct_write_callback_type on_write) {
     canvas->direct = direct;
     canvas->direct_on_read = on_read;

@@ -115,6 +115,10 @@ class canvas final {
     vector_on_read_callback_type m_read_callback;
     void* m_callback_state;
     void(*m_free_callback_state)(void*);
+    vector_on_solid_span_callback_type m_solid_span;
+    void* m_solid_span_state;
+    void(*m_free_solid_span_state)(void*);
+    void clear_solid_span();
     void*(*m_allocator)(size_t);
     void*(*m_reallocator)(void*, size_t);
     void(*m_deallocator)(void*);
@@ -135,6 +139,13 @@ public:
     blt_span*  direct() const;
     gfx_result callbacks(size16 dimensions, spoint16 offset,vector_on_read_callback_type read_callback, vector_on_write_callback_type write_callback, void* callback_state, void(*free_callback_state)(void*)=nullptr);
     gfx_result direct(blt_span* target,size16 dimensions, spoint16 offset,on_direct_read_callback_type on_read,on_direct_write_callback_type on_write);
+    // Optional: a blender the canvas uses for solid paint drawn with
+    // source-over, instead of its generic ARGB32 path. draw::canvas() sets one
+    // up for the destination's pixel type. Calling callbacks() or direct()
+    // clears it (and frees its state), so set it after binding the target.
+    // Requires an initialized canvas.
+    gfx_result solid_span_blender(vector_on_solid_span_callback_type blender, void* state, void(*free_state)(void*) = nullptr);
+    vector_on_solid_span_callback_type solid_span_blender() const;
     size16 dimensions() const;
     void dimensions(size16 value);
     rect16 bounds() const;

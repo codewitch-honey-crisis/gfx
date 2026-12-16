@@ -1132,6 +1132,7 @@ PLUTOVG_API int plutovg_canvas_get_direct_offset_y(plutovg_canvas_t* canvas);
 PLUTOVG_API ::gfx::on_direct_read_callback_type plutovg_canvas_get_direct_on_read(plutovg_canvas_t* canvas);
 PLUTOVG_API ::gfx::on_direct_write_callback_type plutovg_canvas_get_direct_on_write(plutovg_canvas_t* canvas);
 PLUTOVG_API void plutovg_canvas_global_clip(plutovg_canvas_t* canvas, const plutovg_rect_t* rect);
+PLUTOVG_API void plutovg_canvas_set_solid_span(plutovg_canvas_t* canvas, ::gfx::vector_on_solid_span_callback_type callback, void* state);
 PLUTOVG_API void plutovg_canvas_set_direct(plutovg_canvas_t* canvas, ::gfx::blt_span* direct, int offset_x, int offset_y, int width, int height,::gfx::on_direct_read_callback_type on_read,::gfx::on_direct_write_callback_type on_write);
 /**
  * @brief Increases the reference count of the canvas.

@@ -201,31 +201,39 @@ class xdraw_bitmap {
         }
         return gfx_result::success;
     }
+    // Works out the part of a crop-mode bitmap draw that lands: the
+    // destination area (dst_rect, at most the source's size, cropped to the
+    // destination and the clip) and the matching source location. Every
+    // column or row cropped off the destination's left or top moves the
+    // source location by the same amount.
     static bool venn_rects(size16 dst_dim, const srect16& dst_rect, size16 src_dim, const rect16& src_rect, const srect16* clip, rect_info* out_result) {
-        srect16 dstr = dst_rect.normalize();
-        rect16 srcr = src_rect.normalize().crop(src_dim.bounds());
-        if (!srcr.intersects(src_dim.bounds()) || !dstr.intersects((srect16)dst_dim.bounds())) {
+        const srect16 dstr = dst_rect.normalize();
+        rect16 srcr = src_rect.normalize();
+        if (!srcr.intersects(src_dim.bounds())) {
             return false;
         }
-        int sofx = srcr.x1, sofy = srcr.y1;
-        if (dstr.x1 < 0) {
-            sofx += -dstr.x1;
-            dstr.x1 = 0;
-        }
-        if (dstr.y1 < 0) {
-            sofy += -dstr.y1;
-            dstr.y1 = 0;
-        }
+        srcr = srcr.crop(src_dim.bounds());
+        int x1 = dstr.x1, y1 = dstr.y1;
+        int x2 = math::min_((int)dstr.x2, (int)dstr.x1 + (int)srcr.width() - 1);
+        int y2 = math::min_((int)dstr.y2, (int)dstr.y1 + (int)srcr.height() - 1);
+        if (x1 < 0) x1 = 0;
+        if (y1 < 0) y1 = 0;
+        if (x2 > (int)dst_dim.width - 1) x2 = (int)dst_dim.width - 1;
+        if (y2 > (int)dst_dim.height - 1) y2 = (int)dst_dim.height - 1;
         if (clip != nullptr) {
-            dstr = dstr.crop(*clip);
+            const srect16 c = clip->normalize();
+            if (x1 < c.x1) x1 = c.x1;
+            if (y1 < c.y1) y1 = c.y1;
+            if (x2 > c.x2) x2 = c.x2;
+            if (y2 > c.y2) y2 = c.y2;
         }
-        if (!dstr.intersects((srect16)dst_dim.bounds())) {
+        if (x1 > x2 || y1 > y2) {
             return false;
         }
-        out_result->dst_loc = (point16)dstr.point1();
-        out_result->src_loc = point16(sofx, sofy);
-        out_result->width = math::min_(dstr.x2 - dstr.x1 + 1, srcr.width() - sofx);
-        out_result->height = math::min_(dstr.y2 - dstr.y1 + 1, srcr.height() - sofx);
+        out_result->dst_loc = point16((uint16_t)x1, (uint16_t)y1);
+        out_result->src_loc = point16((uint16_t)(srcr.x1 + (x1 - dstr.x1)), (uint16_t)(srcr.y1 + (y1 - dstr.y1)));
+        out_result->width = (uint16_t)(x2 - x1 + 1);
+        out_result->height = (uint16_t)(y2 - y1 + 1);
         return true;
     }
     template <typename Destination, typename Source, bool CopyFrom, bool CopyTo, bool BltDst, bool BltSrc>

@@ -7,10 +7,10 @@
 namespace gfx {
 
 
-canvas::canvas(void*(*allocator)(size_t), void*(*reallocator)(void*,size_t), void(*deallocator)(void*)) : m_info(nullptr), m_style(nullptr), m_dimensions(0,0),m_global_clip(NAN,NAN,NAN,NAN),m_write_callback(nullptr),m_read_callback(nullptr), m_free_callback_state(nullptr),m_allocator(allocator),m_reallocator(reallocator),m_deallocator(deallocator) {
+canvas::canvas(void*(*allocator)(size_t), void*(*reallocator)(void*,size_t), void(*deallocator)(void*)) : m_info(nullptr), m_style(nullptr), m_dimensions(0,0),m_global_clip(NAN,NAN,NAN,NAN),m_write_callback(nullptr),m_read_callback(nullptr), m_callback_state(nullptr), m_free_callback_state(nullptr),m_solid_span(nullptr),m_solid_span_state(nullptr),m_free_solid_span_state(nullptr),m_allocator(allocator),m_reallocator(reallocator),m_deallocator(deallocator) {
 
 }
-canvas::canvas(size16 dimensions,void*(*allocator)(size_t), void*(*reallocator)(void*,size_t), void(*deallocator)(void*)) : m_info(nullptr),m_style(nullptr), m_dimensions(dimensions),m_global_clip(NAN,NAN,NAN,NAN), m_write_callback(nullptr),m_read_callback(nullptr), m_free_callback_state(nullptr),m_allocator(allocator),m_reallocator(reallocator),m_deallocator(deallocator) {
+canvas::canvas(size16 dimensions,void*(*allocator)(size_t), void*(*reallocator)(void*,size_t), void(*deallocator)(void*)) : m_info(nullptr),m_style(nullptr), m_dimensions(dimensions),m_global_clip(NAN,NAN,NAN,NAN), m_write_callback(nullptr),m_read_callback(nullptr), m_callback_state(nullptr), m_free_callback_state(nullptr),m_solid_span(nullptr),m_solid_span_state(nullptr),m_free_solid_span_state(nullptr),m_allocator(allocator),m_reallocator(reallocator),m_deallocator(deallocator) {
 
 }
 canvas::canvas(canvas&& rhs) {
@@ -27,6 +27,12 @@ canvas::canvas(canvas&& rhs) {
     m_callback_state = rhs.m_callback_state;
     m_free_callback_state = rhs.m_free_callback_state;
     rhs.m_free_callback_state = nullptr;
+    m_solid_span = rhs.m_solid_span;
+    rhs.m_solid_span = nullptr;
+    m_solid_span_state = rhs.m_solid_span_state;
+    rhs.m_solid_span_state = nullptr;
+    m_free_solid_span_state = rhs.m_free_solid_span_state;
+    rhs.m_free_solid_span_state = nullptr;
     m_global_clip = rhs.m_global_clip;
     m_allocator = rhs.m_allocator;
     m_reallocator = rhs.m_reallocator;
@@ -51,6 +57,12 @@ canvas& canvas::operator=(canvas&& rhs) {
     m_callback_state = rhs.m_callback_state;
     m_free_callback_state = rhs.m_free_callback_state;
     rhs.m_free_callback_state = nullptr;
+    m_solid_span = rhs.m_solid_span;
+    rhs.m_solid_span = nullptr;
+    m_solid_span_state = rhs.m_solid_span_state;
+    rhs.m_solid_span_state = nullptr;
+    m_free_solid_span_state = rhs.m_free_solid_span_state;
+    rhs.m_free_solid_span_state = nullptr;
     m_global_clip = rhs.m_global_clip;
     m_allocator = rhs.m_allocator;
     m_reallocator = rhs.m_reallocator;
@@ -68,6 +80,7 @@ void* canvas::callback_state() const {
     return m_callback_state;
 }
 gfx_result canvas::callbacks(size16 dimensions, spoint16 offset,vector_on_read_callback_type read_callback, vector_on_write_callback_type write_callback, void* callback_state, void(*free_callback_state)(void*)) {
+    clear_solid_span();
     if(m_callback_state!=nullptr && m_free_callback_state!=nullptr) {
         m_free_callback_state(m_callback_state);
         m_callback_state = nullptr;
@@ -101,6 +114,7 @@ gfx_result canvas::callbacks(size16 dimensions, spoint16 offset,vector_on_read_c
 }
                          
 gfx_result canvas::direct(blt_span* bmp_data, size16 dimensions, spoint16 offset,on_direct_read_callback_type on_read,on_direct_write_callback_type on_write) {
+    clear_solid_span();
     if(bmp_data==nullptr) {
         plutovg_canvas_set_direct(CHND,nullptr,offset.x,offset.y,0,0,on_read,on_write);
         
@@ -190,6 +204,32 @@ void canvas::deinitialize() {
     }
     m_read_callback = nullptr;
     m_write_callback=nullptr;
+    clear_solid_span();
+}
+void canvas::clear_solid_span() {
+    if(m_solid_span_state!=nullptr && m_free_solid_span_state!=nullptr) {
+        m_free_solid_span_state(m_solid_span_state);
+    }
+    m_solid_span = nullptr;
+    m_solid_span_state = nullptr;
+    m_free_solid_span_state = nullptr;
+    if(m_info!=nullptr) {
+        plutovg_canvas_set_solid_span(CHND,nullptr,nullptr);
+    }
+}
+gfx_result canvas::solid_span_blender(vector_on_solid_span_callback_type blender, void* state, void(*free_state)(void*)) {
+    if(m_info==nullptr) {
+        return gfx_result::invalid_state;
+    }
+    clear_solid_span();
+    m_solid_span = blender;
+    m_solid_span_state = state;
+    m_free_solid_span_state = free_state;
+    plutovg_canvas_set_solid_span(CHND,blender,blender!=nullptr?state:nullptr);
+    return gfx_result::success;
+}
+vector_on_solid_span_callback_type canvas::solid_span_blender() const {
+    return m_solid_span;
 }
 size16 canvas::dimensions() const {
     return m_dimensions;

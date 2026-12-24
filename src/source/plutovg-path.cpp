@@ -724,6 +724,7 @@ plutovg_path_t* plutovg_path_clone(const plutovg_path_t* path,void*(*allocator)(
         return nullptr;
     }
     if(!plutovg_array_append(clone->elements, path->elements)) {
+        plutovg_path_destroy(clone,deallocator); // FIX (gfx3_test): leaked
         return nullptr;
     }
     clone->start_point = path->start_point;
@@ -768,9 +769,11 @@ plutovg_path_t* plutovg_path_clone_flatten(const plutovg_path_t* path,void*(*all
         return nullptr;
     }
     if(!plutovg_path_reserve(clone, path->elements.size)) {
+        plutovg_path_destroy(clone,deallocator); // FIX (gfx3_test): leaked
         return nullptr;
     }
     if(!plutovg_path_traverse_flatten(path, clone_traverse_func, clone)) {
+        plutovg_path_destroy(clone,deallocator); // FIX (gfx3_test): leaked
         return nullptr;
     }
     return clone;
@@ -779,8 +782,15 @@ plutovg_path_t* plutovg_path_clone_flatten(const plutovg_path_t* path,void*(*all
 plutovg_path_t* plutovg_path_clone_dashed(const plutovg_path_t* path, float offset, const float* dashes, int ndashes,void*(*allocator)(size_t),void*(*reallocator)(void*,size_t),void(*deallocator)(void*))
 {
     plutovg_path_t* clone = plutovg_path_create(allocator,reallocator,deallocator);
-    plutovg_path_reserve(clone, path->elements.size);
-    plutovg_path_traverse_dashed(path, offset, dashes, ndashes, clone_traverse_func, clone);
+    // FIX (gfx3_test): none of these failures were checked
+    if(clone==nullptr) {
+        return nullptr;
+    }
+    if(!plutovg_path_reserve(clone, path->elements.size)
+            || !plutovg_path_traverse_dashed(path, offset, dashes, ndashes, clone_traverse_func, clone)) {
+        plutovg_path_destroy(clone,deallocator);
+        return nullptr;
+    }
     return clone;
 }
 

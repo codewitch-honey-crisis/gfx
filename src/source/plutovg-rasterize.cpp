@@ -345,16 +345,26 @@ static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, con
         return nullptr;
     }
     PVG_FT_Stroker stroker;
-    PVG_FT_Stroker_New(&stroker);
+    // FIX (gfx3_test): none of the stroker's failures were checked here
+    if(PVG_FT_Stroker_New(&stroker) != 0) {
+        ft_outline_destroy(outline,deallocator);
+        return nullptr;
+    }
     PVG_FT_Stroker_Set(stroker, ftWidth, ftCap, ftJoin, ftMiterLimit);
-    PVG_FT_Stroker_ParseOutline(stroker, outline);
+    if(PVG_FT_Stroker_ParseOutline(stroker, outline) != 0) {
+        PVG_FT_Stroker_Done(stroker);
+        ft_outline_destroy(outline,deallocator);
+        return nullptr;
+    }
 
     vector_uint_t points;
     vector_uint_t contours;
     PVG_FT_Stroker_GetCounts(stroker, &points, &contours);
 
     PVG_FT_Outline* stroke_outline = ft_outline_create(points, contours,allocator);
-    PVG_FT_Stroker_Export(stroker, stroke_outline);
+    if(stroke_outline!=nullptr) {
+        PVG_FT_Stroker_Export(stroker, stroke_outline);
+    }
     PVG_FT_Stroker_Done(stroker);
     ft_outline_destroy(outline,deallocator);
     return stroke_outline;
@@ -372,11 +382,18 @@ static bool spans_generation_callback(int count, const PVG_FT_Span* spans, pluto
         size_t capacity = dst.size + ((size_t)count); 
         size_t newcapacity = dst.capacity == 0 ? 8 : dst.capacity; 
         while(newcapacity < capacity) { newcapacity *= 2; } 
-        dst.data = (p_t)span_buffer->spans.reallocator(dst.data, newcapacity * sizeof(e_t)); 
-        
-        if(dst.data==nullptr) {
+        // FIX (gfx3_test): keep the old buffer if this fails (it was leaked, and its
+        // size and capacity left set). Doubling needs three times the current buffer
+        // for a moment, so try a smaller step before giving up.
+        p_t newdata = (p_t)span_buffer->spans.reallocator(dst.data, newcapacity * sizeof(e_t)); 
+        if(newdata==nullptr) {
+            newcapacity = capacity + capacity / 8;
+            newdata = (p_t)span_buffer->spans.reallocator(dst.data, newcapacity * sizeof(e_t)); 
+        }
+        if(newdata==nullptr) {
             return false;
         }
+        dst.data = newdata;
         dst.capacity = newcapacity; 
     } 
     

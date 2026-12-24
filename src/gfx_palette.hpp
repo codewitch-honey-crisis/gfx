@@ -417,9 +417,12 @@ namespace gfx {
     struct ega_palette {
         static_assert(!MappedPixelType::template has_channel_names<channel_name::index>::value,"Mapped pixel must not be indexed");
     private:
-        constexpr static gfx_result index_to_mapped(int idx,MappedPixelType* result) {
+        // FIX (gfx3_test): the table is PROGMEM, but was read with a plain load, which
+        // faults on ESP8266 and reads RAM on AVR. (Not constexpr: a flash read is
+        // inline asm there.)
+        static gfx_result index_to_mapped(int idx,MappedPixelType* result) {
             if(!FullEga) {
-                idx = helpers::ega_color_table[idx];
+                idx = pgm_read_byte(&helpers::ega_color_table[idx]);
             }
             const uint8_t rred   = (uint8_t)(85 * (((idx >> 1) & 2) | ((idx >> 5) & 1)));
             const uint8_t rgreen = (uint8_t)(85 * (( idx       & 2) | ((idx >> 4) & 1)));

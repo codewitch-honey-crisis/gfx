@@ -321,17 +321,20 @@ static vector_error_t ft_stroke_border_grow(PVG_FT_StrokeBorder border,
 
         while (cur_max < new_max) cur_max += (cur_max >> 1) + 16;
 
-        border->points = (vector_t*)realloc(border->points,
-                                                cur_max * sizeof(vector_t));
-        border->tags =
+        /* FIX (gfx3_test): a failed realloc used to null the buffers (leaking */
+        /* the old ones) and return success, so the caller wrote through null. */
+        vector_t* points = (vector_t*)realloc(border->points,
+                                              cur_max * sizeof(vector_t));
+        if (!points) return -1;
+        border->points = points;
+        vector_byte_t* tags =
             (vector_byte_t*)realloc(border->tags, cur_max * sizeof(vector_byte_t));
-
-        if (!border->points || !border->tags) goto Exit;
+        if (!tags) return -1;
+        border->tags = tags;
 
         border->max_points = cur_max;
     }
 
-Exit:
     return error;
 }
 
@@ -710,6 +713,8 @@ vector_error_t PVG_FT_Stroker_New(PVG_FT_Stroker* astroker)
     if (stroker) {
         ft_stroke_border_init(&stroker->borders[0]);
         ft_stroke_border_init(&stroker->borders[1]);
+    } else {
+        error = -1; /* FIX (gfx3_test): this returned success */
     }
 
     *astroker = stroker;

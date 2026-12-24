@@ -137,6 +137,11 @@ plutovg_canvas* plutovg_canvas_create(int width, int height, void*(*allocator)(s
     out_result->allocator = allocator;
     out_result->reallocator = reallocator;
     out_result->deallocator = deallocator;
+    // FIX (gfx3_test): a canvas without a path or a state crashed on first use
+    if(out_result->path==nullptr || out_result->state==nullptr) {
+        plutovg_canvas_destroy(out_result);
+        return nullptr;
+    }
     return out_result;
 }
 void plutovg_canvas_set_callbacks(plutovg_canvas_t* canvas,plutovg_write_callback_t write_callback,plutovg_read_callback_t read_callback, void* state) {
@@ -652,20 +657,20 @@ void plutovg_canvas_clip_extents(const plutovg_canvas_t* canvas, plutovg_rect_t*
 
 bool plutovg_canvas_fill(plutovg_canvas_t* canvas,void*(*allocator)(size_t),void*(*reallocator)(void*,size_t),void(*deallocator)(void*))
 {
-    if(!plutovg_canvas_fill_preserve(canvas,allocator,reallocator,deallocator)) {
-        return false;
-    }
+    // FIX (gfx3_test): start a new path even if the draw failed. The old one stayed, so
+    // each later draw added to it, needed more memory still, and failed too.
+    const bool result = plutovg_canvas_fill_preserve(canvas,allocator,reallocator,deallocator);
     plutovg_canvas_new_path(canvas);
-    return true;
+    return result;
 }
 
 bool plutovg_canvas_stroke(plutovg_canvas_t* canvas,void*(*allocator)(size_t),void*(*reallocator)(void*,size_t),void(*deallocator)(void*))
 {
-    if(!plutovg_canvas_stroke_preserve(canvas,allocator,reallocator,deallocator)) {
-        return false;
-    }
+    // FIX (gfx3_test): start a new path even if the draw failed. The old one stayed, so
+    // each later draw added to it, needed more memory still, and failed too.
+    const bool result = plutovg_canvas_stroke_preserve(canvas,allocator,reallocator,deallocator);
     plutovg_canvas_new_path(canvas);
-    return true;
+    return result;
 }
 
 bool plutovg_canvas_clip(plutovg_canvas_t* canvas,void*(*allocator)(size_t),void*(*reallocator)(void*,size_t),void(*deallocator)(void*))

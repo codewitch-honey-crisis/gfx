@@ -85,6 +85,9 @@ if(GFX3_TEST_OTHER_DEFAULT)
     # (gfx_conf.h in there defines it)
     target_include_directories(htcw_gfx PUBLIC "${PROJECT_SOURCE_DIR}/other_default")
     target_sources(gfx3_test PRIVATE other_default/other_default.cpp)
+elseif(GFX3_TEST_STATIC_HEAP)
+    # (gfx_conf.h in there locks the heap: a test allocates on several threads)
+    target_include_directories(htcw_gfx PUBLIC "${PROJECT_SOURCE_DIR}/static_heap")
 endif()
 target_include_directories(gfx3_test PRIVATE
     "${PROJECT_SOURCE_DIR}/src"

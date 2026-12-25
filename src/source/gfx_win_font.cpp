@@ -1,233 +1,136 @@
 #include <gfx_win_font.hpp>
 namespace gfx {
-
-win_font::win_font(gfx::stream& stream, size_t font_index, bool initialize) : m_stream(&stream), m_font_index(font_index), m_line_height(0),m_font_offset(-1) {
-    if(initialize) {
-        this->initialize();
+namespace {
+uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | uint16_t(p[1]) << 8); }
+uint32_t le32(const uint8_t* p) { return uint32_t(le16(p)) | uint32_t(le16(p + 2)) << 16; }
+}  // namespace
+bool win_font_decoder::read_at(uint32_t position, void* out, size_t size) const {
+    return m_stream->seek(position) == position && m_stream->read(static_cast<uint8_t*>(out), size) == size;
+}
+// the font resource (FNT) at offset
+gfx_result win_font_decoder::add(uint32_t offset) {
+    uint8_t h[0x66 - 0x42];  // the header from dfType to dfWidthBytes
+    uint8_t v[2];
+    if (!read_at(offset, v, 2) || !read_at(offset + 0x42, h, sizeof(h))) return gfx_result::io_error;
+    const auto at = [&h](int position) { return h + (position - 0x42); };
+    const uint16_t version = le16(v);
+    if ((version != 0x200 && version != 0x300) || (at(0x42)[0] & 1) != 0) return gfx_result::not_supported;  // (bit 0: a vector font)
+    table t;
+    t.offset = offset;
+    t.info.height = le16(at(0x58));
+    t.info.ascent = le16(at(0x4A));
+    t.info.leading = le16(at(0x4E));
+    t.info.depth = 1;
+    t.info.monospace = le16(at(0x56)) != 0;
+    t.charset = at(0x55)[0];
+    t.first = at(0x5F)[0];
+    t.last = at(0x60)[0];
+    t.wide = version == 0x300;
+    // the default character counts from the first
+    t.fallback = uint8_t(t.first + at(0x61)[0]);
+    if (t.last < t.first || t.info.height == 0 || t.info.height > 1024) return gfx_result::not_supported;
+    if (t.info.ascent > t.info.height) t.info.ascent = t.info.height;
+    if (t.info.leading > t.info.height) t.info.leading = 0;
+    if (t.fallback < t.first || t.fallback > t.last) t.fallback = t.first;
+    if (m_count == m_capacity) {
+        const size_t n = m_capacity == 0 ? 1 : m_capacity * 2;
+        table* const p = reallocate_array<table>(*m_alloc, m_tables, m_capacity, n);
+        if (p == nullptr) return gfx_result::out_of_memory;
+        m_tables = p;
+        m_capacity = n;
     }
+    m_tables[m_count++] = t;
+    return gfx_result::success;
 }
-win_font::win_font() : m_stream(nullptr), m_line_height(0) {
-}
-win_font::~win_font() {
-    this->deinitialize();
-}
-win_font::win_font(win_font&& rhs) : m_stream(rhs.m_stream), 
-                                        m_font_index(rhs.m_font_index),
-                                        m_line_height(rhs.m_line_height),
-                                        m_width(rhs.m_width),
-                                        m_font_offset(rhs.m_font_offset),
-                                        m_char_table_offset(rhs.m_char_table_offset),
-                                        m_char_table_len(rhs.m_char_table_len),
-                                        m_first_char(rhs.m_first_char),
-                                        m_last_char(rhs.m_last_char)
-{
-
-    rhs.m_stream = nullptr;
-    rhs.m_font_offset = -1;
-}
-win_font& win_font::operator=(win_font&& rhs) {
-    this->deinitialize();
-    m_stream=rhs.m_stream;
-    m_font_index=rhs.m_font_index;
-    m_line_height=rhs.m_line_height;
-    m_width=rhs.m_width;
-    m_font_offset=rhs.m_font_offset;
-    m_char_table_offset=rhs.m_char_table_offset;
-    m_char_table_len=rhs.m_char_table_len;
-    m_first_char=rhs.m_first_char;
-    m_last_char=rhs.m_last_char;
-    rhs.m_stream = nullptr;
-    rhs.m_font_offset = -1;
-    return *this;
-}
-gfx_result win_font::initialize() {
-    if(m_font_offset>-1) {
-        return gfx_result::success;
-    }
-    if(m_stream->caps().read==0) {
-        return gfx_result::io_error;
-    } 
-    if(m_stream->caps().seek==0) {
-        return gfx_result::invalid_argument;
-    }
-    m_stream->seek(0);
-    char ch[2];
-    m_stream->read((uint8_t*)ch,sizeof(ch));
-    bool is_fon = false;
-    if(ch[0]=='M' && ch[1]=='Z') {
-        is_fon = true;
-    } else {
-        m_font_offset = 0;
-    }
-    if(is_fon) {
-        m_stream->seek(0x3c);
-        uint32_t neoff = bits::from_le(m_stream->read<uint32_t>());
-        m_stream->seek(neoff);
-        char sig[2];
-        m_stream->read((uint8_t*)sig,sizeof(sig));
-        if(sig[0]=='N' && sig[1]=='E') {
-            if(0x24+neoff!=m_stream->seek(neoff+0x24)) {
-                // Unexpected end of stream parsing NE
-                return gfx_result::io_error;
+gfx_result win_font_decoder::initialize() {
+    if (initialized()) return gfx_result::success;
+    if (!m_stream->caps().read || !m_stream->caps().seek) return gfx_result::invalid_argument;
+    uint8_t b[12];
+    if (!read_at(0, b, 2)) return gfx_result::io_error;
+    if (b[0] != 'M' || b[1] != 'Z') return add(0);  // a bare .fnt
+    if (!read_at(0x3C, b, 4)) return gfx_result::io_error;
+    const uint32_t ne = le32(b);
+    if (ne > 0x7FFFFFFFu || !read_at(ne, b, 2)) return gfx_result::io_error;
+    if (b[0] != 'N' || b[1] != 'E') return gfx_result::not_supported;
+    if (!read_at(ne + 0x24, b, 2)) return gfx_result::io_error;
+    uint32_t at = ne + le16(b);
+    if (!read_at(at, b, 2)) return gfx_result::io_error;
+    const uint16_t shift = le16(b);
+    if (shift > 15) return gfx_result::not_supported;
+    gfx_result last = gfx_result::not_supported;
+    // resource types, each with its entries, up to a type of 0
+    for (at += 2;;) {
+        if (!read_at(at, b, 4)) {
+            last = gfx_result::io_error;
+            break;
+        }
+        const uint16_t type = le16(b), count = le16(b + 2);
+        if (type == 0) break;
+        at += 8;
+        if (type != 0x8008) {  // not RT_FONT
+            at += uint32_t(count) * 12;
+            continue;
+        }
+        for (uint16_t i = 0; i < count; ++i, at += 12) {
+            if (!read_at(at, b, 2)) break;
+            const gfx_result r = add(uint32_t(le16(b)) << shift);
+            if (r != gfx_result::success) last = r;
+            if (r == gfx_result::out_of_memory) {
+                deinitialize();
+                return r;
             }
-            uint16_t rtable=bits::from_le(m_stream->read<uint16_t>());
-            long long rtablea=rtable+neoff;
-            if(rtablea!=(long long)m_stream->seek(rtablea)) {
-                // Unexpected end of stream parsing NE
-                return gfx_result::io_error;
-            }
-            uint16_t shift=bits::from_le(m_stream->read<uint16_t>());
-            size_t ii = 0;
-            while(m_font_offset<0) {
-                uint16_t rtype=bits::from_le(m_stream->read<uint16_t>());
-                if(0==rtype)
-                    break; // end of resource table
-                uint16_t count=bits::from_le(m_stream->read<uint16_t>());
-                // skip 4 bytes (reserved)
-                m_stream->seek(4,seek_origin::current);
-                int i;
-                for(i=0;i<count;++i) {
-                    uint32_t start=((uint32_t)bits::from_le(m_stream->read<uint16_t>()))<<shift;
-                    // skip the size, we don't need it.
-                    m_stream->seek(2,seek_origin::current);
-                    if(0x8008==rtype) { // is font entry
-                        if(ii==m_font_index) {
-                            m_font_offset = start;
-                            break;
-                        }
-                        ++ii;
-                    }
-                    if(m_font_offset>-1) {
-                        break;
-                    }
-                    m_stream->seek(8,seek_origin::current);
-                }
-            }    
-            if(m_font_offset<0) {
-                // font index out of range
-                return gfx_result::invalid_argument;
-            }       
-        } else if(sig[0]=='P' && sig[1]=='E') {
-            // PE files don't work yet
-            return gfx_result::not_supported;
-        } else {
-            // not an executable
-            return gfx_result::invalid_argument;
         }
     }
-    m_stream->seek(m_font_offset);
-    uint16_t version = bits::from_le(m_stream->read<uint16_t>());
-    m_stream->seek(m_font_offset+0x42);
-    uint16_t ftype = bits::from_le(m_stream->read<uint16_t>());
-	if(ftype & 1) {
-		// Font is a vector font
-		return gfx_result::not_supported;
-    }
-    m_stream->seek(m_font_offset+0x4A);
-    //int16_t ascent = bits::from_le(m_stream->read<int16_t>());
-	m_stream->seek(m_font_offset+0x58);
-    m_line_height = bits::from_le(m_stream->read<uint16_t>());
-    if(version==0x200) {
-        m_char_table_offset = 0x76;
-        m_char_table_len = 4;
-    } else {
-        m_char_table_offset = 0x94;
-        m_char_table_len = 6;
-    }
-    m_stream->seek(m_font_offset+0x5f);
-    uint8_t ba[2];
-    m_stream->read(ba,sizeof(ba));
-    m_first_char = (char)ba[0];
-    m_last_char = (char)ba[1];
-
+    // one good size is enough
+    return m_count != 0 ? gfx_result::success : last;
+}
+void win_font_decoder::deinitialize() {
+    if (m_tables != nullptr) deallocate_array(*m_alloc, m_tables, m_capacity);
+    m_tables = nullptr;
+    m_count = m_capacity = 0;
+}
+gfx_result win_font_decoder::character(const table& t, uint8_t ch, raster_glyph* out_glyph) const {
+    uint8_t b[6];
+    const uint32_t size = t.wide ? 6 : 4;
+    if (!read_at(t.offset + (t.wide ? 0x94 : 0x76) + size * uint32_t(ch - t.first), b, size)) return gfx_result::io_error;
+    const uint16_t w = le16(b);
+    if (w > 1024) return gfx_result::invalid_format;
+    out_glyph->dimensions = size16(w, t.info.height);
+    out_glyph->offset = spoint16(0, int16_t(-int(t.info.ascent)));
+    out_glyph->advance = int16_t(w);
+    out_glyph->data = t.offset + (t.wide ? le32(b + 2) : le16(b + 2));
     return gfx_result::success;
 }
-gfx_result win_font::seek_char(char ch) const {
-    if(m_char_table_offset==0) {
-        return gfx_result::invalid_state;
-    }
-    uint8_t fc = (uint8_t)m_first_char;
-    uint8_t lc = (uint8_t)m_last_char;
-    uint8_t cmp = (uint8_t)ch;
-    if(cmp<fc||cmp>lc) {
-        // character not found
-        return gfx_result::invalid_argument;
-    }
-    long long offs = m_char_table_offset + m_char_table_len * (cmp-fc);
-    if(offs+m_font_offset!=(long long)m_stream->seek(offs+m_font_offset)) {
-        // unexpected end of stream
-        return gfx_result::io_error;
-    }
-    return gfx_result::success;
+gfx_result win_font_decoder::glyph(size_t strike, int32_t codepoint, raster_glyph* out_glyph) const {
+    if (strike >= m_count) return gfx_result::invalid_state;
+    const table& t = m_tables[strike];
+    const text_encoder& e = m_encoding != nullptr ? *m_encoding : t.charset == 255 ? text_encoding::cp437 : text_encoding::cp1252;
+    uint8_t ch = 0;
+    size_t n = 1;
+    if (e.from_utf32(codepoint, &ch, &n) != text_result::success || ch < t.first || ch > t.last) return gfx_result::invalid_argument;
+    return character(t, ch, out_glyph);
 }
-bool win_font::initialized() const {
-    return m_font_offset > -1;
+gfx_result win_font_decoder::default_glyph(size_t strike, raster_glyph* out_glyph) const {
+    if (strike >= m_count) return gfx_result::invalid_state;
+    return character(m_tables[strike], m_tables[strike].fallback, out_glyph);
 }
-void win_font::deinitialize() {
-    m_font_offset = -1;
-}
-uint16_t win_font::line_height() const {
-    return m_line_height;
-}
-uint16_t win_font::line_advance() const {
-    if(!initialized()) {
-        return 0;
-    }
-    return m_line_height;
-}
-uint16_t win_font::base_line() const {
-    if(!initialized()) {
-        return 0;
-    }
-    return m_line_height;
-}
-gfx_result win_font::on_measure(int32_t codepoint1,int32_t /*codepoint2*/, font_glyph_info* out_glyph_info) const {
-    if(codepoint1<0||codepoint1>255) {
-        return gfx_result::invalid_argument;
-    }
-    gfx_result res = seek_char((char)codepoint1);
-    if(res!=gfx_result::success) {
-        return res;
-    }
-    out_glyph_info->dimensions.width = bits::from_le(m_stream->read<uint16_t>());
-    out_glyph_info->advance_width = out_glyph_info->dimensions.width;
-    out_glyph_info->dimensions.height = m_line_height;
-    out_glyph_info->offset = {0,0};
-    return gfx_result::success;
-}
-gfx_result win_font::on_draw(bitmap<alpha_pixel<8>>& destination,int32_t codepoint, int32_t /*glyph_index*/) const {
-    if(codepoint<0||codepoint>255) {
-        return gfx_result::invalid_argument;
-    }
-    gfx_result res = seek_char((char)codepoint);
-    if(res!=gfx_result::success) {
-        return res;
-    }
-    uint16_t width = bits::from_le(m_stream->read<uint16_t>());
-    size_t width_bytes = (width+7)/8;
-    
-    long long offs = (m_char_table_len==4)?bits::from_le(m_stream->read<uint16_t>()):bits::from_le(m_stream->read<uint32_t>());
-    for(size_t j=0;j<m_line_height;++j) {
-        uint32_t accum = 0;
-        for (size_t i = 0; i < width_bytes; ++i) {
-            unsigned long long bytepos = offs+i*m_line_height+j;
-            
-            m_stream->seek(bytepos+m_font_offset);
-            accum<<=8;
-            accum|=m_stream->read<uint8_t>();;
-        }
-        int shift = (width_bytes*8)-width;
-        accum>>=shift;
-        uint32_t m = ((uint32_t)1) << (width - 1);
-        for(int i = 0;i<width;++i)    {
-            if(accum & m) {
-                destination.point(point16(i,j),alpha_pixel<8>(255));
-            } else {
-                destination.point(point16(i,j),alpha_pixel<8>(0));
-            }
-            accum<<=1;
+gfx_result win_font_decoder::decode(size_t strike, const raster_glyph& glyph, const rect16& window, uint8_t* out_rows, size_t stride) const {
+    if (strike >= m_count || (window.x1 & 7) != 0) return gfx_result::invalid_argument;
+    // the picture is stored in columns a byte wide, each from top to bottom
+    const uint32_t height = m_tables[strike].info.height;
+    const size_t rows = size_t(window.y2) - window.y1 + 1;
+    for (uint16_t c = window.x1 >> 3; c <= window.x2 >> 3; ++c) {
+        uint32_t at = glyph.data + c * height + window.y1;
+        uint8_t* p = out_rows + (c - (window.x1 >> 3));
+        uint8_t b[16];
+        for (size_t left = rows; left != 0;) {
+            const size_t n = left < sizeof(b) ? left : sizeof(b);
+            if (!read_at(at, b, n)) return gfx_result::io_error;
+            for (size_t i = 0; i < n; ++i, p += stride) *p = b[i];
+            at += uint32_t(n);
+            left -= n;
         }
     }
     return gfx_result::success;
 }
-}
+}  // namespace gfx

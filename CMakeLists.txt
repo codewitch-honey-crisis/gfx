@@ -1,107 +1,147 @@
 cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED IDF_TARGET)
-    project(htcw_gfx VERSION 2.11.10)
-    set(CMAKE_CXX_STANDARD 17)
-    set(CMAKE_CXX_STANDARD_REQUIRED True)
-    set(CMAKE_STATIC_LIBRARY_PREFIX "")
-    set(CMAKE_SHARED_LIBRARY_PREFIX "")
+    project(htcw_gfx VERSION 3.0.0)
 
-    FetchContent_Declare(htcw_data
-        GIT_REPOSITORY https://github.com/codewitch-honey-crisis/htcw_data.git
-        GIT_TAG 1.4.9
-        GIT_SHALLOW ON
-        FIND_PACKAGE_ARGS 1.4.9
-    )
-
-    FetchContent_MakeAvailable(htcw_data)
-
+    include(FetchContent)
+    # the markup reader, for svg, and brings in htcw_io and htcw_bits
     FetchContent_Declare(htcw_ml
         GIT_REPOSITORY https://github.com/codewitch-honey-crisis/htcw_ml.git
-        GIT_TAG 0.2.15
+        GIT_TAG 0.3.2
         GIT_SHALLOW ON
-        FIND_PACKAGE_ARGS 0.2.15
+        FIND_PACKAGE_ARGS 0.3.2
     )
-
     FetchContent_MakeAvailable(htcw_ml)
 
-    add_library(htcw_gfx 
-        src/source/gfx_bitmap.cpp
-        src/source/gfx_canvas.cpp
-        src/source/gfx_canvas_path.cpp
-        src/source/gfx_draw_common.cpp
-        src/source/gfx_encoding.cpp
+    # (a new source file goes in three lists: this one, the ESP-IDF one below, and
+    # zephyr/CMakeLists.txt. PlatformIO and Arduino find theirs.)
+    add_library(htcw_gfx STATIC
+        src/source/gfx_auto_image.cpp
+        src/source/gfx_compression.cpp
+        src/source/gfx_core.cpp
+        src/source/gfx_draw_cache.cpp
+        src/source/gfx_draw_image.cpp
+        src/source/gfx_draw_shadow.cpp
         src/source/gfx_font.cpp
         src/source/gfx_image.cpp
         src/source/gfx_jpg_image.cpp
-        src/source/gfx_math.cpp
-        src/source/gfx_palette.cpp
-        src/source/gfx_pixel.cpp
+        src/source/gfx_memory.cpp
         src/source/gfx_png_image.cpp
-        src/source/gfx_svg.cpp
-        src/source/gfx_tvg.cpp
-        src/source/gfx_tt_font.cpp
-        src/source/gfx_vector_core.cpp
+        src/source/gfx_svg_fonts.cpp
+        src/source/gfx_svg_image.cpp
+        src/source/gfx_svg_images.cpp
+        src/source/gfx_svg_raster_fonts.cpp
+        src/source/gfx_text.cpp
+        src/source/gfx_ttf_font.cpp
+        src/source/gfx_tvg_image.cpp
+        src/source/gfx_vector_font.cpp
+        src/source/gfx_vector_image.cpp
         src/source/gfx_vlw_font.cpp
         src/source/gfx_win_font.cpp
-        src/source/plutovg-blend.cpp
-        src/source/plutovg-canvas.cpp
-        src/source/plutovg-matrix.cpp
-        src/source/plutovg-paint.cpp
-        src/source/plutovg-path.cpp
-        src/source/plutovg-rasterize.cpp
-        src/source/plutovg-font.cpp
-        src/source/plutovg-ft-math.cpp
-        src/source/plutovg-ft-raster.cpp
-        src/source/plutovg-ft-stroker.cpp
-        src/source/miniz.c
-        src/source/pngle.c
-        src/source/tjpgd.c
+        # The headers, for the editor: VS Code's CMake Tools only tells IntelliSense
+        # how to parse files that belong to a target. Unlisted, a header loses its
+        # include path as soon as CMake has configured. They aren't compiled.
+        src/gfx.h
+        src/htcw_gfx.h
+        src/gfx.hpp
+        src/gfx_auto_image.hpp
+        src/gfx_bitmap.hpp
+        src/gfx_color.hpp
+        src/gfx_compression.hpp
+        src/gfx_core.hpp
+        src/gfx_dither.hpp
+        src/gfx_draw_cache.hpp
+        src/gfx_draw_common.hpp
+        src/gfx_draw_copy.hpp
+        src/gfx_draw_fast.hpp
+        src/gfx_draw_icon.hpp
+        src/gfx_draw_image.hpp
+        src/gfx_draw_paint.hpp
+        src/gfx_draw_raster.hpp
+        src/gfx_draw_shadow.hpp
+        src/gfx_draw_shapes.hpp
+        src/gfx_draw_stroke.hpp
+        src/gfx_draw_text.hpp
+        src/gfx_edges.hpp
+        src/gfx_font.hpp
+        src/gfx_geometry.hpp
+        src/gfx_image.hpp
+        src/gfx_jpg_image.hpp
+        src/gfx_math.hpp
+        src/gfx_matrix.hpp
+        src/gfx_memory.hpp
+        src/gfx_palette.hpp
+        src/gfx_pixel.hpp
+        src/gfx_png_image.hpp
+        src/gfx_positioning.hpp
+        src/gfx_surface.hpp
+        src/gfx_svg_image.hpp
+        src/gfx_target.hpp
+        src/gfx_text.hpp
+        src/gfx_ttf_font.hpp
+        src/gfx_tvg_image.hpp
+        src/gfx_vector_font.hpp
+        src/gfx_vector_image.hpp
+        src/gfx_vlw_font.hpp
+        src/gfx_win_font.hpp
     )
-    target_link_libraries(htcw_gfx htcw_bits htcw_io htcw_data htcw_ml)
+    target_compile_features(htcw_gfx PUBLIC cxx_std_17)
+    if(MSVC)
+        target_compile_options(htcw_gfx PUBLIC /Zc:__cplusplus)
+    endif()
+    target_link_libraries(htcw_gfx PUBLIC htcw_bits htcw_io PRIVATE htcw_ml)
     target_include_directories(htcw_gfx PUBLIC
-    "${PROJECT_SOURCE_DIR}"
-    "${PROJECT_SOURCE_DIR}/src"
-    "${PROJECT_BINARY_DIR}")
+        "${PROJECT_SOURCE_DIR}/src"
+    )
 else()
+    # ESP-IDF component
     idf_component_register(
-        SRCS 
-            "./src/source/gfx_bitmap.cpp"
-            "./src/source/gfx_canvas.cpp"
-            "./src/source/gfx_canvas_path.cpp"
-            "./src/source/gfx_draw_common.cpp"
-            "./src/source/gfx_encoding.cpp"
+        SRCS
+            "./src/source/gfx_auto_image.cpp"
+            "./src/source/gfx_compression.cpp"
+            "./src/source/gfx_core.cpp"
+            "./src/source/gfx_draw_cache.cpp"
+            "./src/source/gfx_draw_image.cpp"
+            "./src/source/gfx_draw_shadow.cpp"
             "./src/source/gfx_font.cpp"
             "./src/source/gfx_image.cpp"
             "./src/source/gfx_jpg_image.cpp"
-            "./src/source/gfx_math.cpp"
-            "./src/source/gfx_palette.cpp"
-            "./src/source/gfx_pixel.cpp"
+            "./src/source/gfx_memory.cpp"
             "./src/source/gfx_png_image.cpp"
-            "./src/source/gfx_svg.cpp"
-            "./src/source/gfx_tvg.cpp"
-            "./src/source/gfx_tt_font.cpp"
-            "./src/source/gfx_vector_core.cpp"
+            "./src/source/gfx_svg_fonts.cpp"
+            "./src/source/gfx_svg_image.cpp"
+            "./src/source/gfx_svg_images.cpp"
+            "./src/source/gfx_svg_raster_fonts.cpp"
+            "./src/source/gfx_text.cpp"
+            "./src/source/gfx_ttf_font.cpp"
+            "./src/source/gfx_tvg_image.cpp"
+            "./src/source/gfx_vector_font.cpp"
+            "./src/source/gfx_vector_image.cpp"
             "./src/source/gfx_vlw_font.cpp"
             "./src/source/gfx_win_font.cpp"
-            "./src/source/plutovg-blend.cpp"
-            "./src/source/plutovg-canvas.cpp"
-            "./src/source/plutovg-matrix.cpp"
-            "./src/source/plutovg-paint.cpp"
-            "./src/source/plutovg-path.cpp"
-            "./src/source/plutovg-rasterize.cpp"
-            "./src/source/plutovg-font.cpp"
-            "./src/source/plutovg-ft-math.cpp"
-            "./src/source/plutovg-ft-raster.cpp"
-            "./src/source/plutovg-ft-stroker.cpp"
-            "./src/source/miniz.c"
-            "./src/source/pngle.c"
-            "./src/source/tjpgd.c"
-        INCLUDE_DIRS "." "./src"
-        REQUIRES htcw_data htcw_ml
+        INCLUDE_DIRS "./src"
+        REQUIRES htcw_ml
     )
 
-    # Add the compile flag if the option is enabled
-    if(CONFIG_HTCW_GFX_NO_SWAP)
-        target_compile_definitions(${COMPONENT_LIB} PUBLIC HTCW_GFX_NO_SWAP)
+    # menuconfig's settings (see Kconfig): CONFIG_HTCW_GFX_<name> becomes GFX_<name>.
+    # PUBLIC, because gfx and the code that uses it have to see the same ones.
+    foreach(option
+        NO_FLOATING_POINT STRICT NO_STL NO_DRAW_HEAP
+        NO_DIRECT_ROWS RASTER_SMALL PAINT_SMALL NO_THIN_LINES NO_SQUEEZE NO_MIRROR)
+        if(CONFIG_HTCW_GFX_${option})
+            target_compile_definitions(${COMPONENT_LIB} PUBLIC GFX_${option})
+        endif()
+    endforeach()
+    foreach(option
+        DRAW_SCRATCH_SIZE DRAW_CACHE_STACK_SIZE SHADOW_STACK_SIZE SHADOW_MASK_SIZE
+        GLYPH_STACK_SIZE IMAGE_STACK_SIZE VECTOR_IMAGE_CACHE_SIZE HUFFMAN_BITS)
+        if(CONFIG_HTCW_GFX_${option})
+            target_compile_definitions(${COMPONENT_LIB} PUBLIC GFX_${option}=${CONFIG_HTCW_GFX_${option}})
+        endif()
+    endforeach()
+    if(CONFIG_HTCW_GFX_STATIC_HEAP)
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC GFX_STATIC_HEAP=${CONFIG_HTCW_GFX_STATIC_HEAP_SIZE})
+        if(CONFIG_HTCW_GFX_STATIC_HEAP_IN_PSRAM)
+            target_compile_definitions(${COMPONENT_LIB} PRIVATE GFX_STATIC_HEAP_ATTRIBUTE=EXT_RAM_BSS_ATTR)
+        endif()
     endif()
 endif()

@@ -1,7 +1,10 @@
-version: "2.11.10"
+version: "3.0.0"
 description: "A cross platform graphics library for embedded"
-url: "https://codewitch-honey-crisis.github.io/gfx_web/"
+url: "https://github.com/codewitch-honey-crisis/gfx"
 dependencies:
   idf: ">=5.0.0"
-  codewitch-honey-crisis/htcw_data: ">=1.4.9,<1.5.0"
-  codewitch-honey-crisis/htcw_ml: ">=0.2.15,<0.3.0"
+  codewitch-honey-crisis/htcw_ml: ">=0.3.2,<0.4.0"
+files:
+  exclude:
+    - "tests/**/*"
+    - "docs/samples/**/*"

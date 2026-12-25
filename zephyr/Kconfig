@@ -1,8 +1,24 @@
-
 menu "htcw_gfx configuration"
   config HTCW_GFX
     bool "Enable HTCW_GFX"
     depends on CPP
     select REQUIRES_FULL_LIBC
     default n
+    help
+      gfx needs C++17 or better (CONFIG_STD_CPP17), and HTCW_ML,
+      HTCW_IO and HTCW_BITS enabled.
+
+  config HTCW_GFX_STATIC_HEAP
+    bool "Give gfx a heap of its own, in static memory"
+    depends on HTCW_GFX
+    default n
+    help
+      gfx's default allocator takes memory from an array that's set aside
+      when the program is linked, rather than from malloc.
+
+  config HTCW_GFX_STATIC_HEAP_SIZE
+    int "Size of gfx's heap (bytes)"
+    depends on HTCW_GFX_STATIC_HEAP
+    range 1024 67108864
+    default 65536
 endmenu

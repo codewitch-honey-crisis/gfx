@@ -2,313 +2,287 @@
 
 <a name="2"></a>
 
-# Draw Targets
+# 2. Draw targets
 
-A draw target is an abstract concept that consumes or produces pixel data. Rather than inherit from a base class, they report which operations they support, and GFX will call the appropriate method. Usually you do not interact with instances of these classes. Rather, GFX operates them on your behalf, typically via you using `draw` class. For more on the `draw` class, see [section 5](drawing.md).
+A draw target is anything pixels can be drawn to, or read from. A bitmap is one. So is a window onto part of a bitmap, and so is a class you write that sends pixels down a wire.
 
-
-<a name="2.1"></a>
-
-## 2.1 Draw sources and destinations
-
-A *draw source* is a type of draw target that produces pixel data for downstream consumers. A *draw destination* consumes pixel information. It might be helpful to think of it as a kind of "canvas" on which drawing operations can take place. Many targets are both draw sources and draw destinations. Only those such targets are capable of alpha blending.
+There's no base class to inherit from. A target is any type with the right members, and GFX checks for them at compile time. What it finds decides how it draws: a target with row memory gets written to directly, and one that only has `point()` gets a pixel at a time. You don't declare capabilities anywhere.
 
 <a name="2.1"></a>
+
+## 2.1 Sources and destinations
+
+- A **draw source** can be read from.
+- A **draw destination** can be written to.
+
+Many targets are both, and that matters: **blending has to read what's underneath.** Alpha, and the smooth edges of [anti-aliased](drawing.md) shapes, need a destination that's also a source.
+
+On a destination that can only be written, everything still draws, but there's nothing to blend with. Colors come out solid, and at a shape's edges the pixels it covers at least half of are drawn. When you want smooth output on hardware that can't be read back, draw to a bitmap and send that.
+
+`is_draw_source_v<T>` and `is_draw_destination_v<T>` tell you which a type is.
+
+<a name="2.2"></a>
 
 ## 2.2 Bitmaps
 
-Bitmaps are sort of all-purpose draw source/destinations. In essence they allow you to hold drawn data around in memory, which you can then draw somewhere else. Like all draw targets, a bitmap's type signature includes the pixel type, and possibly the associated palette type.  There are several types of bitmaps for different situations that we'll expore below.
+A bitmap is a draw target over memory: a size, a pointer, and a pointer to a palette if it's indexed.
 
-<a name="2.2.1"></a>
+**A bitmap doesn't own its memory.** Copying a bitmap copies the reference, not the pixels, and destroying one frees nothing. That's deliberate. Not all memory is equal on small devices, and where a buffer goes (internal RAM, external RAM, memory a DMA controller can reach) is your decision, as is when it's reused.
 
-### 2.2.1 Standard bitmaps
+| type | |
+| --- | --- |
+| `bitmap<Pixel>` | read and write |
+| `const_bitmap<Pixel>` | read only, over an array in flash, say |
+| `static_bitmap<Pixel, Width, Height>` | carries its own buffer: no heap. This one *does* copy its pixels |
+| `progmem_bitmap<Pixel>` | read only, over [PROGMEM](memory.md#11.4) |
 
-A standard bitmap is the most common type and can be read from or written to very efficiently. It keeps its data in memory. Bitmaps do not hold their own memory. This is because not all memory is created equal. On some platforms for example, in order to enable a bitmap to be sent to the driver, the bitmap data must be stored in DMA capable RAM. The other reason is so you can recycle buffers. When you're done with a bitmap you can reuse the memory for another bitmap (as long as it's big enough) without deallocating or reallocating. The disadvantage is a small amount of increased code complexity wherein you must determine the size you need for the bitmap, and then allocate the memory for it yourself, freeing it yourself later. There are however, the convenience methods `create_bitmap<>()` and `create_bitmap_from<>()` for creating them, but you'll still have to call `if(bmp.begin()!=nullptr) free(bmp.begin());` yourself.
-
-In addition to being part of the type signature, the pixel type determines the binary footprint of the memory buffer that holds the pixels. For example `bitmap<rgb_pixel<16>>` would declare a bitmap type that can hold pixels in 16-bit RGB format. In this scenario there is one pixel every 2 bytes, and like all bitmaps, pixels are ordered from top to bottom, left to right within the memory buffer.
-
-Manually declaring a bitmap and an associated buffer looks like this:
-
+There are three ways to make one. Over a buffer you already have:
 ```cpp
-using bmp_type = bitmap<rgb_pixel<16>>;
-constexpr static const size16 bmp_size(16,16);
-uint8_t bmp_buf[bmp_type::sizeof_buffer(bmp_size)];
-bmp_type bmp(bmp_size,bmp_buf);
-// you can now draw to and from bmp, a 16-bit RGB
-// bitmap of size 16x16 pixels.
-```
-Using the convenience methods it looks like this
-```cpp
-// create from a draw target "lcd"
-// especially useful when indexed/paletted
-// targets are in use
-auto bmp = create_bitmap_from(lcd,{64,64});
-...
-if(bmp.begin()!=nullptr) free(bmp.begin());
-
-// or...
-// create a bitmap with the specified pixel type
-// and optional palette type
-auto bmp = create_bitmap<rgb_pixel<16>>({64,64});
-...
-if(bmp.begin()!=nullptr) free(bmp.begin());
+using bmp_t = bitmap<rgb_pixel<16>>;
+constexpr size16 size(64, 32);
+static uint8_t buffer[bmp_t::sizeof_buffer(size)];
+bmp_t bmp(size, buffer);
 ```
 
-<a name="2.2.2"></a>
-
-### 2.2.2 Const bitmaps
-
-A const bitmap operates like a standard bitmap except there are no draw destination methods and all the other members are const. This facilitates using a const buffer, such as an array stored in program flash space on an MCU, as the bitmap data. This is one of the few targets that is a draw source only.
-
-Declaring one is similar to declaring a bitmap as above:
-
+From an [allocator](memory.md#11.1). Check that it worked, and free it with the same allocator:
 ```cpp
-using bmp_type = const_bitmap<rgb_pixel<16>>;
-// the rest of the code is the same as bitmap<>
+auto bmp = create_bitmap<rgb_pixel<16>>(size16(64, 32)); // default_allocator() unless you pass one
+if (bmp.initialized()) {
+    // ...
+    free_bitmap(bmp);
+}
+
+// the same pixel type and palette as another target
+auto like = create_bitmap_from(dst, size16(64, 32));
+free_bitmap(like);
 ```
 
-<a name="2.2.3"></a>
-
-### 2.2.3 Large bitmaps
-
-On little devices there's not a lot of heap, and while it may seem like you should be able to load a 160kB frame buffer on a 512kB system, there's the inconvenient issue of heap fragmentation. Heap fragmentation causes there to not be 160kB of *contiguous* free space anywhere on the heap in many situations because of past deallocations, even if it's the first allocation you make after the RTOS passes you control because the heap is already "dirty" and fragmented by then. What do we do?
-
-In GFX large bitmaps can created using the `large_bitmap<>` template class. It is a composition of a lot of smaller bitmaps such that it presents a facade of one unified draw source/destination. Using this is pretty much the same as the regular bitmap as far as GFX is concerned, even though it doesn't have all the members that standard bitmaps do.
-
-Create it like a normal bitmap except you need to pass in the segment height, in lines as the second parameter. A large bitmap is composed of a bunch of smaller bitmaps (referred to as segments) of the same width stacked vertically. Therefore, each segment is a number of lines high. Every segment but the last one (which may be smaller) has the same number of lines. Unlike normal bitmaps, you do not allocate your own memory for this but you can use custom allocator and deallocator functions if you need special platform specific heap options. Declaring them looks like this:
+Or with its size in its type:
 ```cpp
-constexpr static const size16 bmp_size(320,240);
-using bmp_type = large_bitmap<rgb_pixel<16>>;
-bmp_type bmp(bmp_size,1);
+static static_bitmap<gsc_pixel<4>, 128, 64> oled; // starts zeroed
+draw::fast_rectangle(oled, oled.bounds(), gsc_pixel<4>(15));
+```
+
+A bitmap over an array of constants:
+```cpp
+static const uint8_t arrow_bits[] = {0x18, 0x3C, 0x7E, 0xFF, 0x18, 0x18, 0x18, 0x18};
+const const_bitmap<alpha_pixel<1>> arrow(size16(8, 8), arrow_bits);
+draw::fast_icon(dst, spoint16(10, 10), arrow, color<rgb_pixel<16>>::gold);
+```
+
+### Memory layout
+
+Pixels go left to right, then top to bottom. Those that are whole bytes are stored in the [byte order their type says](pixels.md#1.3). Smaller ones are packed from the most significant bit down, and by default a row of them can start partway into a byte.
+
+If something else needs rows to start on a boundary, such as a DMA engine or a Windows DIB, there's a template argument for it:
+```cpp
+using dib = bitmap<rgb_pixel<24, endian::little>, palette_none<rgb_pixel<24, endian::little>>, 4>; // rows on 4 bytes
+static_assert(dib::sizeof_buffer(size16(3, 2)) == 21, "9 bytes, 3 of padding, and 9 more");
 ```
 
 <a name="2.3"></a>
 
-## 2.3 Drivers
+## 2.3 Reading and writing pixels
 
-A driver operates pretty much like a bitmap does in terms of how you use it, although only some drivers are draw sources. However, how you declare and instantiate them is quite different, and varies from driver to driver. Note that some drivers have features specific to the driver that you must access off the driver instance itself instead of using it through GFX. An example might be "sleeping" an e-paper display with a `sleep()` method.
+For drawing, use [`draw::`](drawing.md). For work on the pixels themselves, bitmaps have these:
 
-Drivers are not included with GFX. See the documentation and/or demo code for your driver to determine how to declare and instantiate it.
+```cpp
+static static_bitmap<rgb_pixel<16>, 32, 32> bmp;
+using ink = color<rgb_pixel<16>>;
+
+bmp.fill(ink::navy);                       // all of it
+bmp.fill(rect16(4, 4, 11, 11), ink::red);  // part of it. fill() doesn't blend: it writes
+bmp.clear();                               // every bit zero
+
+bmp.point(point16(5, 5), ink::white);      // write one (outside the bitmap is ignored)
+auto px = bmp.point(point16(5, 5));        // read one
+bmp[point16(6, 5)] = px;                   // the same with no bounds check
+
+for (auto row : bmp.rows()) {              // or go through them
+    for (auto&& p : row) p = ink::teal;
+}
+```
+
+On a bitmap you can write to, `[]` and the loops give you a *reference* to a pixel, so that you can assign through it. To keep a pixel or use its channels, copy it to its own type, `rgb_pixel<16> px = bmp[...]`, and not to `auto`.
+
+<a name="2.3.1"></a>
+
+### Going over things
+
+`pixels()` and `rows()` return *ranges*, and GFX's other views of several things (`array_view`, [paths](positioning.md#3.3), `palette_entries()`) work the same way. They have what you'd expect from the standard library: `begin()`, `end()`, `cbegin()`, `cend()`, `size()`, `empty()`, `front()`, `back()` and `[]`, and types such as `value_type` and `iterator`. They don't need the standard library, but if `<iterator>` is there, its algorithms take them:
+
+```cpp
+static static_bitmap<gsc_pixel<8>, 32, 32> bmp;
+const auto all = bmp.cpixels();            // read-only
+const auto bright = std::count_if(all.begin(), all.end(), [](gsc_pixel<8> p) { return p.channel<0>() > 127; });
+if (all.front() == all.back()) bmp.clear();
+```
+
+To write an iterator of your own, derive from `random_access_iterator_base`, or from `forward_iterator_base` for something that can only be gone over in order, such as a linked list. You write three small members, and it supplies the operators. `range` makes something to loop over out of two iterators.
+
+### Memory
+
+To get at the memory, `buffer()` and `cbuffer()` give all of it in bytes:
+```cpp
+const gfx_cbuffer all = dst.cbuffer();
+const uint8_t* first = all.cdata;
+size_t bytes = all.length;
+```
+
+`span(location)` and `cspan(location)` give the pixels from a location to the end of its row. **A span's length is in pixels.** For pixels smaller than a byte, `bit_offset` says where in the first byte they start.
 
 <a name="2.4"></a>
 
-## 2.4 Viewports
+## 2.4 Surfaces
 
-A viewport allows you to rotate or offset drawing operations. You can specify an offset, a center point, and a rotation angle in degrees and any draw operation targeting that viewport will be transformed based on how you configured it. They are useful for doing things like drawing text at an angle. You have to be careful how you configure it to get the center correct for your rotation. When you instantiate it, you give it an existing draw target like a bitmap or a driver, and then set the transformation configuration for subsequent draws:
+A `surface` is a rectangle of another target that you use as a target itself. Its top left is (0, 0), and nothing drawn through it gets outside it:
+
 ```cpp
-viewport<bmp_type> view(bmp);
-view.rotation(90);    
-view.offset({45,5});
-// now draw
-srect16 sr = view.translate(textsz.bounds());
-sr = sr.clamp_top_left_to_at_least_zero();
-// you can now draw the text with something like
-// draw::text(view, sr, {0,0}, text, fnt, scale, color_max::white);
-// and it will be rotated 90 degrees clockwise and offset.
+surface button(dst, srect16(200, 180, 299, 219)); // 100x40
+using ink = color<rgb_pixel<16>>;
+draw::filled_rounded_rectangle(button, button.bounds(), ink::steel_blue, 8);
+draw::text(button, srect16(button.bounds()), text_info("OK", face, 22), default_text_layout(text_justify::center), ink::white);
 ```
+
+It's a reference and two rectangles, so it costs next to nothing. It has the same fast paths as its target, works at every pixel size, and can be made over another surface. The target has to outlive it.
+
+The rectangle can hang off any side of the target. The parts that land outside are clipped. That makes a surface the way to draw something that's half scrolled off, and it's also how you [draw a screen in strips](#2.6).
+
+### A surface with a clip
+
+![A button inside a panel: whole, scrolled half out without a clip, and the same with one](images/surfaces.png)
+
+A target's edges aren't always where drawing should stop. A button in a scrolled panel should stop at the panel's. For that, give the surface a second rectangle, its clip:
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+const srect16 panel(40, 40, 199, 139);
+draw::fast_filled_rectangle(dst, panel, ink::light_gray);
+surface button(dst, srect16(60, 120, 159, 159), panel); // it hangs off the bottom of the panel
+draw::filled_rounded_rectangle(button, button.bounds(), ink::steel_blue, 8);
+```
+
+The button still draws all of itself from (0, 0), and its `dimensions()` are still 100x40. The part outside the clip is left alone, and skipped early.
+
+**The clip is in the target's coordinates**, as the first rectangle is. So for things inside things, crop as you go down: a child's clip is its parent's clip, cropped to the parent's own rectangle. Every surface is then made over the same target, and is of the same type, however deep it is. (A surface over a surface clips as well, but `surface<surface<...>>` is a new type for each level, and the draws are compiled again for each.)
+
+The clip can also be the part of the screen that's being redrawn. Then nothing outside it can be drawn on by mistake.
+
+`clip()` gives the clip and sets it. `visible_bounds()` is the part of the surface that can be drawn on, in the surface's coordinates.
 
 <a name="2.5"></a>
 
-## 2.5 Sprites
+## 2.5 Custom draw targets
 
-A sprite has both a bitmap and an associated monochrome bitmap mask draw target. The sprite acts as a draw source only so it must be initialized with a pre-drawn bitmap and mask. Sprites have a `bool hit_test(point16) const` function which will use the mask to determine if a point intersects with the visible portion of the bitmap - that is a portion of the bitmap whose mask area is set. The mask also determines which part of the bitmap is actually drawn and which is not. The bitmap and mask must be the same size or the results are undefined. Declaring one is something like follows:
+To draw to something that isn't a bitmap, write a class with these members:
+
+| member | needed |
+| --- | --- |
+| `using pixel_type = ...;` | always |
+| `using palette_type = ...;` | always. `palette_none<pixel_type>` if it isn't indexed |
+| `size16 dimensions() const` | always |
+| `rect16 bounds() const` | always: (0, 0) to the last pixel |
+| `const palette_type* palette() const` | when `pixel_type` is indexed |
+| `gfx_result point(point16 location, pixel_type pixel)` | for a destination |
+| `gfx_result point(point16 location, pixel_type* out_pixel) const` | for a source |
+
+That's enough for everything in GFX to draw to it, `fast_` and anti-aliased alike. Here's a whole one, a destination that keeps count of what's drawn:
 
 ```cpp
-constexpr static const size16 sprite_size(16,16);
-// declare a monochrome bitmap.
-using mask_type = bitmap<gsc_pixel<1>>;
-// declare a color bitmap
-using bmp_type = bitmap<rgb_pixel<16>>;
-// instantiate the bitmaps and 
-// draw the mask to the mask bitmap,
-// and the sprite to the bmp bitmap
-... 
-// declare the sprite:
-using sprite_type = sprite<rgb_pixel<16>>;
-sprite_type sprite(sprite_size,bmp.begin(),mask_bmp.begin());
+struct pixel_counter {
+    using pixel_type = gsc_pixel<1>;
+    using palette_type = palette_none<pixel_type>;
+    size_t count = 0;
+    size16 dimensions() const { return size16(100, 100); }
+    rect16 bounds() const { return dimensions().bounds(); }
+    gfx_result point(point16, pixel_type) {
+        ++count;
+        return gfx_result::success;
+    }
+};
+// in use:
+pixel_counter counter;
+draw::fast_filled_rectangle(counter, srect16(10, 10, 19, 19), gsc_pixel<1>(1));
+printf("%d pixels\n", int(counter.count)); // 100 pixels
 ```
-You can now use the sprite with `draw::sprite<>()`.
+
+Add any of these for speed. They're found and used when they're there:
+
+| member | what it's for |
+| --- | --- |
+| `gfx_result fill(const rect16& area, pixel_type pixel)` | filling a rectangle in one go |
+| `gfx_result clear(const rect16& area)` | zeroing one |
+| `gfx_span span(point16 location) const` | writable row memory, if there is any. The biggest gain: blending happens in place |
+| `gfx_cspan cspan(point16 location) const` | readable row memory |
+| `template <typename Source> gfx_result copy_from(const rect16& src_rect, const Source& source, point16 location)` | taking a block of pixels at once: a DMA transfer, a 2D engine |
+
+`copy_from()` is called by [`draw::copy()`](drawing.md#4.6) whenever nothing has to be blended, with everything cropped to fit already. It can return `gfx_result::not_supported` to have the copy done the ordinary way.
+
+Coordinates that reach a target are already clipped to its `bounds()`. A target isn't told when a drawing is finished, so if it holds pixels back, give it a method of its own to send them and call that yourself.
 
 <a name="2.6"></a>
 
-## 2.6 Custom
+## 2.6 Getting pixels to hardware
 
-In addition to the above, you can create your own draw targets by creating a class with some key members. Most of the members are optional to implement, and are made available for performance reasons. The core set of required members is minimal, but with performance to match.
+GFX stops at the draw target. What's between that and the glass is yours, and it usually takes one of three shapes. In these, `panel_window()` and `panel_write()` stand for whatever your platform has for "set the area" and "send these bytes".
 
-<a name="2.6.1"></a>
-
-### 2.6.1 Common members
-
-All draw targets have a core collection of members needed define them.
-
-The first is the pixel_type alias which is used to express the native pixel type of the draw target. Declare it as follows:
-```cpp
-// declare a 16-bit RGB native pixel type
-using pixel_type = rgb_pixel<16>;
-```
-If the pixel type is an indexed type, the target must expose the following:
-```cpp
-// declares the palette to be of type mypalette
-using palette_type = mypalette;
-// retrieves the instance of the palette
-// (normally const)
-const palette_type* palette() const;
-```
-
-A draw target also exports metrics that determine its dimensions and bounds:
-```cpp
-// retrieves the dimensions of the draw target
-size16 dimensions() const;
-// retrieves the bounding rectangle anchored to (0,0)
-rect16 bounds() const;
-```
-
-If your target supports asynchronous operations you must also provide
-```cpp
-gfx_result wait_all_async();
-```
-This waits for all pending asynchronous operations to complete. We'll cover async below.
-
-<a name="2.6.2"></a>
-
-### 2.6.2 Capabilities
-
-Finally, a draw target must expose a `gfx_caps<>` instantiation to tell GFX the target's capabilities.
-
-It looks something like this
-```cpp
-using caps = gfx::gfx_caps<false,true,true,true,false,true,true>;
-```
-
-Those `bool` values will vary depending on what the target supports. In left to right order they are `blt`, `async`, `batch`, `copy_from`, `suspend`, `read` and `copy_to`. "Blt" indicates that the target provides direct access to its in memory pixel buffer. "Async" indicates the availability of asynchronous counterparts to the target's operations. "Batch" indicates the use of batch windowing to increase performance. "Copy from" indicates that this is a draw destination that can do high performance copies from a draw source. "Suspend" indicates that this draw destination supports double buffering by suspending drawing operations. "Read" indicates that this is a draw source. "Copy to" indicates that this draw source supports high performance copies of its pixel data to a draw destination. We'll be covering the specific members associated with these capabilities as we continue.
-
-Also, we still don't have members for producing and consuming pixel data, but we'll cover those now.
-
-<a name="2.6.3"></a>
-
-### 2.6.3 Draw source members
-
-To be a draw source, that is, a producer of pixels, first your `caps` must have at least `read` and possibly `copy_to` set to `true`.
-
-Once you do that, you must implement at least the following method:
-```cpp
-gfx_result point(point16 location, pixel_type* out_pixel) const;
-```
-This method retrieves the pixel at the given location. Or `success` and an empty/default pixel if the `location` was out of bounds.
-
-If you selected `copy_to` in the `caps` you must also implement the following:
-```cpp
-template<typename Destination>
-gfx_result copy_to(const rect16& src_rect,Destination& dst,point16 location) const
-```
-This copies pixel data from the window indicated by `src_rect` to the draw destination `dst` at the given `location` within the draw destination. This method should - using the available parameters and respective capabilities of the draw targets - choose the fastest available synchronous way to transfer data possible.
-
-If you selected `async` in your `caps` as well as `copy_to` you must also implement `copy_to_async` with the same signature. It should attempt to perform the copy operation asynchronously but can do so synchronously if asynchronous execution isn't possible.
-
-If you selected `blt` in your caps you will also have to expose two methods to retrieve the beginning and just past the end of your target's pixel data memory:
-```cpp
-uint8_t* begin(); // can be const
-uint8_t* end(); // can be const
-```
-
-<a name="2.6.4"></a>
-
-### 2.6.4 Draw destination members
-
-For performance reasons, draw destinations can expose quite a few more members than draw sources. At their simplest however, they need just a few members specific to draw destinations:
+**A whole frame in memory.** Draw to a bitmap and send it. The simplest, if there's room:
 
 ```cpp
-// draws a single pixel of the specified color at the location
-// returns `success` without drawing if the pixel is out 
-// of bounds
-gfx_result point(point16 location, pixel_type color);
-// and if async is specified
-gfx_result point_async(point16 location, pixel_type color);
-
-// fills the specified rectangular region with the specified
-// color. Out of bounds areas are clipped.
-gfx_result fill(const rect16& bounds, pixel_type color);
-// and if async is specified:
-gfx_result fill_async(const rect16& bounds, pixel_type color);
-
-// clears the specified rectangular region
-gfx_result clear(const rect16& bounds);
-// and if async is specified:
-gfx_result clear_async(const rect16& bounds);
-```
-Beyond those, there may be additional members depending on the caps.
-
-If you selected blt you must provide `begin()` and `end()` accessors to gain access to the beginning and just past the end of your pixel memory buffer:
-```cpp
-uint8_t* begin();
-uint8_t* end();
+static static_bitmap<rgb_pixel_be<16>, 160, 128> frame; // the byte order the panel wants
+frame.fill(color<rgb_pixel_be<16>>::black);
+draw::filled_ellipse(frame, srect16(40, 24, 119, 103), color<rgb_pixel_be<16>>::tomato);
+panel_window(0, 0, 159, 127);
+panel_write(frame.cbuffer().cdata, frame.cbuffer().length);
 ```
 
-If you selected `batch` you must allow for setting a destination writing window, writing out pixels to that window in order from left to right, top to bottom, and then committing that batch operation when all the pixel data has been written.
-
-You'll be declaring the following methods:
-```cpp
-// begins a batch operation targeting the specified window.
-gfx_result begin_batch(const rect16& rect);
-// and if async is specified
-gfx_result begin_batch_async(const rect16& rect);
-
-// writes a pixel to the current batch. Pixels are written 
-// to the batch window in order from left to right, top
-// to bottom. If your pixel buffer gets full, it's 
-// acceptable to send as needed. Batch isn't suspend, it's
-//  just a way to cut down traffic.
-gfx_result write_batch(pixel_type color);
-// and if async is specified
-gfx_result write_batch_async(pixel_type color);
-
-// writes any remaining batched data out and reverts from
-// batching mode.
-gfx_result commit_batch();
-// and if async is specified
-gfx_result commit_batch_async();
-```
-
-If you selected `copy_from` in your caps you must provide a performant way to copy pixel data from a draw source to your draw destination. This is basically the corollary to `copy_to` for draw destinations.
+**A strip at a time.** A 320x240 screen at 16 bits is 150 KB. A strip of it 24 rows high is 15 KB. Draw the whole scene once for each strip, through a surface that lines the strip up with the part of the screen it stands for. The drawing code uses screen coordinates and doesn't know the difference:
 
 ```cpp
-// copies from a draw source src window as specified by 
-// src_rect to the specified location within this draw 
-// destination.
-template<typename Source>
-gfx_result copy_from(const rect16& src_rect,const Source& src,point16 location);
-// and if async is specified
-template<typename Source>
-gfx_result copy_from_async(const rect16& src_rect,const Source& src,point16 location);
-
+template <typename Target>
+void draw_scene(Target& screen) {
+    using ink = color<typename Target::pixel_type>;
+    draw::fast_filled_rectangle(screen, screen.bounds(), ink::midnight_blue);
+    draw::filled_ellipse(screen, srect16(60, 20, 259, 219), ink::gold);
+    draw::line(screen, srect16(0, 239, 319, 0), ink::white, 5);
+}
+// in use:
+static static_bitmap<rgb_pixel_be<16>, 320, 24> strip;
+for (int16_t y = 0; y < 240; y += 24) {
+    // the screen, as seen from this strip: it starts y rows above it
+    surface screen(strip, srect16(0, -y, 319, 239 - y));
+    draw_scene(screen);
+    panel_window(0, y, 319, y + 23);
+    panel_write(strip.cbuffer().cdata, strip.cbuffer().length);
+}
 ```
+There are no seams: a shape drawn in strips has the same pixels as one drawn whole. (A window that cuts a small round shape from top to bottom can be a step of a channel off, which can't be seen.) What falls outside the strip is skipped early, so this costs far less than drawing the scene ten times. The same thing works for redrawing just one dirty rectangle.
 
-If you selected `suspend` you must be able to suspend all drawing output until resumed. Suspend and resume calls should balance. Typically on the last resume call you will update the display with the frame buffer data.
+**A draw target over the device.** When the device takes pixels as you go, or has a frame buffer of its own that you can address, write a [custom target](#2.5) for it. Give it `fill()` and `copy_from()` if the hardware has a quick way to do those:
 
-You must implement the following:
 ```cpp
-// suspends drawing. Suspends are counted and balanced, 
-// so for every suspend call, you must make a corresponding 
-// resume() call.
-gfx_result suspend()
-// and if async is specified
-gfx_result suspend_async()
-
-// resumes drawing. Will force a resume despite how
-// many times suspend was called if force = true
-gfx_result resume(bool force=false)
-// and if async is specified
-gfx_result resume_async(bool force=false)
+class panel_target {
+   public:
+    using pixel_type = rgb_pixel_be<16>;
+    using palette_type = palette_none<pixel_type>;
+    size16 dimensions() const { return size16(320, 240); }
+    rect16 bounds() const { return dimensions().bounds(); }
+    gfx_result point(point16 location, pixel_type pixel) {
+        return fill(rect16(location, size16(1, 1)), pixel);
+    }
+    gfx_result fill(const rect16& area, pixel_type pixel) {
+        panel_window(area.x1, area.y1, area.x2, area.y2);
+        for (size_t i = area.area(); i > 0; --i) panel_write(&pixel.value, 2);
+        return gfx_result::success;
+    }
+};
+// in use:
+panel_target panel;
+draw::fast_filled_rectangle(panel, panel.bounds(), color<rgb_pixel<16>>::black);
+draw::copy(panel, spoint16(32, 32), photo);
 ```
+This one can't be read, so there's no blending on it: the `fast_` draws and copies are its natural use. Draw what needs smooth edges to a bitmap, and copy that over.
 
-<a name="2.6.5"></a>
-
-### 2.6.5 Initialization
-
-If a draw destination requires initialization, it should be done the first time any drawing operation takes place. Draw source members may return `gfx_result::invalid_state` if not initialized.
-
-
-[→ Images](images.md)
+[→ Positioning](positioning.md)
 
 [← Pixels](pixels.md)
-

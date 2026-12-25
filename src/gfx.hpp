@@ -1,33 +1,44 @@
-#ifndef HTCW_GFX
-#define HTCW_GFX
-// picks the C++17 or the C++14 flavor of the headers automatically.
-// (gfx_cpp14.hpp now just includes this file.) MSVC reports __cplusplus as
-// 199711L unless /Zc:__cplusplus is given, so _MSVC_LANG is checked as well.
-#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
-#define HTCW_GFX_CPP17
-#else
-#define HTCW_GFX_CPP14
-#endif
+#ifndef GFX_HPP
+#define GFX_HPP
+/// @file gfx.hpp
+/// Umbrella header for gfx3. Headers are added here
 #include "gfx_core.hpp"
-#include "gfx_canvas.hpp"
-#include "gfx_encoding.hpp"
 #include "gfx_math.hpp"
-#include "gfx_pixel.hpp"
-#ifdef HTCW_GFX_CPP17
-#include "gfx_color.hpp"
-#else
-#include "gfx_color_cpp14.hpp"
-#endif
+#include "gfx_memory.hpp"
 #include "gfx_positioning.hpp"
+#include "gfx_matrix.hpp"
+#include "gfx_pixel.hpp"
+#include "gfx_color.hpp"
 #include "gfx_palette.hpp"
+#include "gfx_target.hpp"
+#include "gfx_bitmap.hpp"
+#include "gfx_surface.hpp"
+#include "gfx_draw_common.hpp"
+#include "gfx_draw_fast.hpp"
+#include "gfx_draw_copy.hpp"
+#include "gfx_draw_cache.hpp"
+#include "gfx_draw_raster.hpp"
+#include "gfx_edges.hpp"
+#include "gfx_draw_shapes.hpp"
+#include "gfx_geometry.hpp"
+#include "gfx_draw_stroke.hpp"
+#include "gfx_draw_paint.hpp"
+#include "gfx_dither.hpp"
+#include "gfx_draw_shadow.hpp"
+#include "gfx_draw_icon.hpp"
 #include "gfx_font.hpp"
 #include "gfx_win_font.hpp"
 #include "gfx_vlw_font.hpp"
-#include "gfx_tt_font.hpp"
+#include "gfx_text.hpp"
+#include "gfx_vector_font.hpp"
+#include "gfx_ttf_font.hpp"
+#include "gfx_draw_text.hpp"
 #include "gfx_image.hpp"
-#include "gfx_bitmap.hpp"
-#include "gfx_sprite.hpp"
-#include "gfx_jpg_image.hpp"
 #include "gfx_png_image.hpp"
-#include "gfx_draw.hpp"
-#endif // HTCW_GFX
+#include "gfx_jpg_image.hpp"
+#include "gfx_auto_image.hpp"
+#include "gfx_vector_image.hpp"
+#include "gfx_svg_image.hpp"
+#include "gfx_tvg_image.hpp"
+#include "gfx_draw_image.hpp"
+#endif

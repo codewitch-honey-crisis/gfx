@@ -1,246 +1,238 @@
 #### [← Back to index](index.md)
 
-<a name="4"></a>
+<a name="10"></a>
 
-# 4. Fonts
+# 10. Fonts and text
 
-Fonts can be used to render textual information to a draw destination. Fonts in GFX come in two major varieties: Truetype/Opentype (.ttf/.otf) and Win 3.1 Raster (.fon). They may be streamed from files (only Truetype/Opentype), loaded to RAM from a file, or another stream or embedded in program flash as a header file. The different types of fonts have different characteristics and requirements so they operate a bit differently from one another, even though they are similar.
+Drawing text takes three things: a **font**, a `text_info` that says what to write in it and how big, and a **layout** that decides where each glyph goes. The first two are yours to supply. There's a default for the third.
 
-<a name="4.1"></a>
+<a name="10.1"></a>
 
-## 4.1 Truetype/Opentype Vector
+## 10.1 Raster and vector fonts
 
-Truetype/Opentype fonts are represented by the `open_font` class. Rather than operating from RAM, these fonts are often streamed from storage due to their size. They only use memory temporarily during the rendering process. Unlike simple raster, these fonts produce crisp, clean edges and can be scaled to any size. Unlike raster, they require a lot of resources to render. Furthermore they support Unicode.
+![Text in a .fon, a .vlw and a .ttf font, at their own size, enlarged, and rotated](images/raster_and_vector_fonts.png)
 
-<a name="4.1.1"></a>
+In a **raster font** each glyph is a picture. In a **vector font** each glyph is an outline.
 
-### 4.1.1 Layout
+| | raster | vector |
+| --- | --- | --- |
+| files | `.fon`, `.fnt` (Windows 3.x), `.vlw` (Processing, TFT_eSPI) | `.ttf`, `.otf`, `.ttc` |
+| class | `raster_font` | `vector_font` |
+| sizes | the ones in the file. Others are made by resizing | any, fractions included |
+| anti-aliased | `.vlw` yes, 8 bits. `.fon` no, 1 bit | yes |
+| through a [transform](transforms.md) | the pictures are resampled, and soften | outlines are transformed, and stay sharp |
+| as a [shape](#10.7): outlined, clipped to, given a precise shadow | no | yes |
+| kerning | no | yes |
+| cost of a glyph | reading it | reading its outline, cutting it into lines, and rasterizing it |
+| needs the rasterizer | no, with `fast_text` | yes |
+| file size | small, for each size | larger, but one file does for every size |
 
-Truetype can be difficult to lay out due to the nature of vector fonts, and further complicated by the sometimes low quality of font files you can find for free online which sometimes have bad metrics in them. It can often require some fiddling and tweaking to get it just right. 
+In short:
 
-But first, you need to scale down the font, because at their native scale, the fonts are very large.
+- **`.fon`** is the smallest and quickest, and crisp on low resolution and 1-bit screens. Many hold several sizes.
+- **`.vlw`** is smooth and still cheap. Make one for each size you need.
+- **`.ttf`** and **`.otf`** are for when you want many sizes, big text, rotation, or effects. With a [glyph cache](#10.6), text that's redrawn costs the same as from a raster font.
 
-You can use the font's `float scale(float pixel_height) const` to find the scale for a font to be displayed at the given height in pixels:
+They all derive from `font`, and code that takes a `const font&` works with any.
 
-```cpp
-// make characters 40 pixels high
-float scale = myfont.scale(40);
-```
+<a name="10.2"></a>
 
-You can then use the `open_font`'s `measure_text()` to determine the area needed to display the text:
+## 10.2 Opening a font
 
-```cpp
-// returns the size needed to display the text
-ssize16 measure_text(
-    // the total size of the potential
-    // layout area
-    ssize16 dest_size,
-    // an offset for the font into 
-    // destination area
-    spoint16 offset,
-    // the text to measure
-    const char* text,
-    // the scale of font to use
-    float scale,
-    // the tab width (scaled)
-    float scaled_tab_width=0.0,
-    // the text encoding
-    gfx_encoding encoding=gfx_encoding::utf8,
-    // a cache object used
-    // to speed character
-    // lookups
-    open_font_cache* cache = nullptr) const;
-```
-You use it like this:
-```cpp
-ssize16 text_size = myfont.measure_text(
-    (ssize16)screen.dimensions(),
-    {0,0},
-    "hello world!",
-    scale);
-```
-Sometimes, the measurement will not be exact at larger sizes, and the final size must be tweaked by hand slightly.
-
-Also note the offset `spoint16`. Vector fonts can overhang outside of their bounding area. Because of this, it can be useful to offset the start of the font draw by a certain amount in order to allow space for the overhang.
-
-Later we'll cover drawing text using these fonts with `draw`.
-
-<a name="4.1.2"></a>
-
-### 4.1.2 Storage considerations
-
-It's easiest to load a truetype font from something like SPIFFS (ESP32) or an SD card. However, doing so comes with a significant performance penalty.
-
-Another option is to embed the font as a header generated using fontgen ([section 9.2](tools.md#9.2)) and then simply reference that.
-
-Finally, for devices with enough RAM, you can read the entire font stream into RAM and then work off of that, but these font files are typically at least 250kB.
-
-Read a font from a (file) stream like this:
-```cpp
-// the following line varies
-// depending on platform:
-file_stream fs("/spiffs/Maziro.ttf");
-open_font maziro;
-// should check the error result here:
-open_font::open(&fs,&maziro);
-// maziro now contains the font
-```
-Embed a font in a header using fontgen and the use it like this:
-```cpp
-#define MAZIRO_IMPLEMENTATION
-#include "Maziro.h"
-...
-const open_font& maziro = Maziro;
-// maziro now contains the font
-```
-Storing in RAM is the same as reading from a file except you use a `buffer_stream` instead of a `file_stream`, and point it to the TTF you loaded from a file into memory.
-
-<a name="4.1.3"></a>
-
-### 4.1.3 Performance considerations
-
-Storage primarily dictates performance. Working from something like SPIFFS or SD will be pretty slow. Working from an embedded header is much faster. Working from a stream loaded into extended RAM such as PSRAM can improve performance dramatically on systems that can handle it, such as an ESP32 WROVER.
-
-Rendering TrueType on IoT ties up a lot of resources. You should use this text sparingly, animating as infrequently as possible. You should ideally use this on draw destinations that support alpha-blending/are also draw sources or use a non-transparent background in order to facilitate anti-aliasing. You can use a font cache to speed up glyph lookups, although it will only help in situations with slow storage.
-
-Declare a cache like this:
-```cpp
-open_font_cache fcache;
-```
-You can then pass it to `draw::text<>()` and `open_font`'s `measure_text()` in order to speed up glyph lookups. You can use `open_font`'s `cache()` method to preload the cache with a string. Use the cache's `clear()` method to reclaim the memory used by the cache and erase its contents. The cache is cleared when it goes out of scope via RAII.
-
-<a name="4.2"></a>
-
-## 4.2 Win 3.1 Raster
-
-Windows 3.1 used 16-bit raster .fon files. So does GFX. Using them is a little simpler than Truetype/Opentype vector fonts and quite a bit faster. However, they lack features like scaling, anti-aliasing and Unicode support. That said, raster fonts are a staple of IoT. 
-
-<a name="4.2.1"></a>
-
-### 4.2.1 Layout
-
-It's pretty easy to lay out a raster font. Once you have a font open you can use `measure_text()` to compute the dimensions of some text:
-```cpp
-// measures the size of the text 
-// within the destination size
-ssize16 measure_text(
-    // the total size of the layout 
-    // area
-    ssize16 dest_size,
-    // the text to measure
-    const char* text,
-    // the width of a tab
-    // in characters
-    unsigned int tab_width=4) const;
-```
-This function works similarly to the `open_font` function with the same name in that it gives you a `ssize16` structure that contains the width and height of the final text area. You use it like this:
-```cpp
-ssize16 text_size = myfont.measure_text(screen.dimensions(), text);
-```
-
-<a name="4.2.2"></a>
-
-### 4.2.2 Storage considerations
-
-Raster fonts either reside in RAM or program space. You can load .FON files from a file via SPIFFS (ESP32) or an SD library in which case they will be kept in a RAM buffer, or you can embed them as a header in which case they remain in program flash space. Generally raster files should be embedded as a header on account of nobody actually using .FON files for modern content that's likely to appear on something such as an SD card. That being said, if you ever need it, it's not a problem.
-
-Read a font from a (file) stream like this:
-```cpp
-// the following line varies
-// depending on platform:
-file_stream fs("/spiffs/Bm437_Acer_VGA_8x8.FON");
-font acer8x8;
-// should check the error result here:
-font::read(&fs,&acer8x8);
-// acer8x8 now contains the font
-```
-Embed a font in a header using fontgen and the use it like this:
-```cpp
-#define BM437_ACER_VGA_8X8_IMPLEMENTATION
-#include "Bm437_Acer_VGA_8x8.h"
-...
-const font& acer8x8 = Bm437_Acer_VGA_8x8_FON;
-// acer8x8 now contains the font
-```
-
-<a name="4.2.3"></a>
-
-### 4.2.3 Performance considerations
-
-Raster fonts are generally much faster than TrueType fonts and faster still when loaded into RAM versus being included in a header. They are also more quickly drawn when they do not have a transparent background.
-
-<a name="4.3"></a>
-
-## 4.3 VLW Raster
-
-VLW fonts are created using the [Processing](https://processing.org/) application and are represented by the `vlw_font` class. Like TrueType these are often streamed from storage due to their size. They only use memory temporarily during the rendering process. Unlike simple raster fonts, these fonts produce crisp, clean edges. They require less resources to render than TrueType, but more than Win 3.1 raster, and so they present a good compromise when scaling isn't required. They also support Unicode.
-
-<a name="4.3.1"></a>
-
-### 4.3.1 Layout
-
-It's pretty easy to lay out raster fonts - even these. Once you have a font open you can use `measure_text()` to compute the dimensions of some text:
-```cpp
-// measures the size of the text 
-// within the destination size
-ssize16 measure_text(
-    // the total size of the layout 
-    // area
-    ssize16 dest_size,
-    // the text to measure
-    const char* text,
-    // the width of a tab
-    // in characters
-    unsigned int tab_width=4,
-    // the encoding to use
-    gfx_encoding encoding = gfx_encoding::utf8) const;
-```
-This function works similarly to the `font` function with the same name in that it gives you a `ssize16` structure that contains the width and height of the final text area. You use it like this:
+As with [images](images.md#9.2), there's a stream, a decoder that reads the file, and the font itself. The stream and decoder have to outlive the font.
 
 ```cpp
-ssize16 text_size = myfont.measure_text(screen.dimensions(), text);
+file_stream file("Poppins-Regular.ttf");
+ttf_font_decoder decoder(file);
+if (decoder.initialize() != gfx_result::success) return 1;
+const vector_font face(decoder);
+draw::text(dst, srect16(dst.bounds()), text_info("Hello", face, 32), default_text_layout(), color<rgb_pixel<16>>::white);
 ```
-Later we'll cover drawing text using these fonts with `draw`.
 
-<a name="4.3.2"></a>
+| file | decoder | |
+| --- | --- | --- |
+| `.ttf`, `.otf`, `.ttc` | `ttf_font_decoder` | a second argument picks a font from a `.ttc` |
+| `.fon`, `.fnt` | `win_font_decoder` | every size in the file |
+| `.vlw` | `vlw_font_decoder` | |
 
-### 4.3.2 Storage considerations
+`detect_font()` looks at a stream and says which kind it is.
 
-It's easiest to load a VLW font from something like SPIFFS (ESP32) or an SD card. However, doing so comes with a significant performance penalty.
+Fonts are read from the stream as glyphs are needed. The decoder keeps very little, so a slow stream makes for slow text. An array in flash is the usual choice:
 
-Another option is to embed the font as a header generated using fontgen ([section 9.2](tools.md#9.2)) and then simply reference that.
-
-Finally, for devices with enough RAM, you can read the entire font stream into RAM and then work off of that, but these font files are typically large, though not as large as TrueType in many cases.
-
-Read a font from a (file) stream like this:
 ```cpp
-// the following line varies
-// depending on platform:
-file_stream fs("/spiffs/Georgia_24pt.vlw");
-vlw_font georgia;
-// should check the error result here:
-vlw_font::open(&fs,&georgia);
-// maziro now contains the font
+#include "test_fonts.hpp" // arrays of bytes: xxd -i will make you one
+const_buffer_stream file(test_fonts::fixed_fon, sizeof(test_fonts::fixed_fon));
+win_font_decoder decoder(file);
+if (decoder.initialize() != gfx_result::success) return 1;
+const raster_font fixed(decoder);
+draw::fast_text(dst, srect16(dst.bounds()), text_info("C:\\>", fixed, fixed.size_at(0)), color<rgb_pixel<16>>::light_gray);
 ```
-Embed a font in a header using fontgen and the use it like this:
+
+If you have a typeface as several raster files, one `raster_font` can take them all. It picks the best size each time:
+
 ```cpp
-#define GEORGIA_24PT_IMPLEMENTATION
-#include "Georgia_24pt.h"
-...
-const vlw_font& georgia = Georgia_24pt;
-// georgia now contains the font
+file_stream small_file("fixed.fon"), large_file("NotoSansBold15.vlw");
+win_font_decoder small(small_file);
+vlw_font_decoder large(large_file);
+if (small.initialize() != gfx_result::success || large.initialize() != gfx_result::success) return 1;
+raster_font_decoder* const files[] = {&small, &large};
+const raster_font both(files);
+for (size_t i = 0; i < both.sizes(); ++i) printf("%d ", int(both.size_at(i).round())); // 13 16
 ```
-Storing in RAM is the same as reading from a file except you use a `buffer_stream` instead of a `file_stream`, and point it to the VLW you loaded from a file into memory.
 
-<a name="4.3.3"></a>
+<a name="10.3"></a>
 
-### 4.3.3 Performance considerations
+## 10.3 Sizes and metrics
 
-Storage primarily dictates performance. Working from something like SPIFFS or SD will be pretty slow. Working from an embedded header is much faster. Working from a stream loaded into extended RAM such as PSRAM can improve performance dramatically on systems that can handle it, such as an ESP32 WROVER.
+**A font's size is the height of its cell in pixels**: from the top of the tallest letters to the bottom of the lowest, ascent plus descent. So text of size 20 needs 20 rows.
 
-Rendering VLW is relatively simple but alpha blending can slow down performance. For best performance, draw to a bitmap.
+Most other programs, and CSS, give the size of an *em* instead, which comes out smaller for the same number. To match one of those, convert:
 
-[→ Drawing](drawing.md)
+```cpp
+const fixed24_8 size = face.em_size(16); // like font-size: 16px
+draw::text(dst, srect16(0, 0, 319, 99), text_info("16px", face, size), default_text_layout(), color<rgb_pixel<16>>::white);
+
+font_metrics m;
+if (face.metrics(size, &m) == gfx_result::success) {
+    printf("ascent %.1f, descent %.1f, from line to line %.1f\n", m.ascent.to_float(), m.descent.to_float(), m.line_advance.to_float());
+}
+```
+
+A raster font looks best at its own sizes: `sizes()` says how many there are, and `size_at()` which. Asked for one it doesn't have, it shrinks the next one up. It only enlarges if there's nothing bigger. `interpolation()` sets how:
+
+- `resample_mode::automatic` averages when shrinking, and is bilinear when enlarging.
+- `resample_mode::nearest` keeps hard edges. It's the one for whole multiples of a `.fon` size.
+- `resample_mode::none` doesn't resize. You get the nearest size there is.
+
+<a name="10.4"></a>
+
+## 10.4 Drawing text
+
+| | `draw::fast_text` | `draw::text` |
+| --- | --- | --- |
+| paint | one color | any [paint](drawing.md#4.5), running across the whole text |
+| transform | quarter turns, from the layout | any |
+| clip | a rectangle | a rectangle or a [shape](clipping.md#7.2) |
+| glyphs land on | whole pixels | fractions of a pixel, for a vector font with no glyph cache |
+| text outside its rectangle | cut off | allowed. Pass the rectangle as the clip to cut it off |
+| for | user interfaces | headings, effects, anything rotated |
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+const srect16 box(10, 10, 309, 79);
+const text_info info("Speed 88", face, 48);
+
+draw::fast_text(dst, box, info, ink::white);           // from the top left
+draw::fast_text(dst, box, info, ink::white, glyphs);   // the same, keeping the glyphs for next time
+
+static const gradient_stop<rgb_pixel<16>> stops[] = {{0, ink::orange_red}, {1, ink::gold}};
+draw::text(dst, box.offset(0, 80), info, default_text_layout(text_justify::center),
+           linear_gradient(point16(10, 0), point16(309, 0), stops));
+```
+
+A `text_info` holds pointers to the text and the font. For text that isn't null-terminated, give its length in bytes after it. A size of 0 means the largest that fits the rectangle.
+
+<a name="10.5"></a>
+
+## 10.5 Layout and measuring
+
+![Text justified three ways, turned, and sized to fit](images/text_layouts.png)
+
+`default_text_layout` places lines in a rectangle. Set one up and use it for any text:
+
+```cpp
+default_text_layout layout(text_justify::center);
+layout.wrap = text_wrap::word;           // or character, or none
+layout.margins = {8, 4, 8, 4};           // left, top, right, bottom
+layout.turned = rotation::none;          // or any quarter turn
+layout.tab_width = 4;                    // in capital Ms
+
+const text_info info("Words wrap where they have to.", face, 24);
+const srect16 box(20, 20, 199, 139);
+draw::fast_text(dst, box, info, layout, color<rgb_pixel<16>>::white);
+```
+
+To find out how much room text takes, ask the layout:
+
+```cpp
+const default_text_layout layout(text_justify::center);
+srect16 area;
+fixed24_8 size;
+if (layout.measure(text_info("Fits", face), srect16(0, 0, 199, 99), &area, &size) == gfx_result::success) {
+    printf("%dx%d at size %d\n", area.width(), area.height(), int(size.floor()));
+    draw::fast_filled_rounded_rectangle(dst, area.inflate(6, 2), color<rgb_pixel<16>>::navy, 6);
+}
+```
+`area` is where the lines will be, in the coordinates of the rectangle you gave. `size` is what was chosen for a size of 0.
+
+For any other arrangement, derive from `text_layout`. A layout gives each glyph's place to a callback, and every text draw takes any layout. What GFX doesn't do is *shape* text: there are no ligatures, and scripts that join or reorder their letters won't come out right.
+
+<a name="10.6"></a>
+
+## 10.6 Caches
+
+Text draws without any. For text that's drawn more than once, two of them help:
+
+**`font_glyph_cache`** keeps rendered glyphs. This is the one that matters most, above all for vector fonts and slow streams. One serves every font and size you use. When it's full, it drops what was used least recently:
+
+```cpp
+static font_glyph_cache glyph_cache(default_allocator(), 16 * 1024); // at most 16 KB
+const text_info info("12:45", face, 40);
+for (int i = 0; i < 3; ++i) {
+    draw::fast_text(dst, srect16(0, 0, 199, 49), info, color<rgb_pixel<16>>::white, glyph_cache);
+}
+printf("%d glyphs, %d bytes\n", int(glyph_cache.entries()), int(glyph_cache.memory_size()));
+```
+A vector font's glyphs are 8 bits a pixel. `vector_font::depth(font_bit_depth::alpha4)` halves what they take.
+
+**`text_layout_cache`** remembers glyphs' measurements. It's worth having for text that wraps or is centered, since that's gone over more than once: `layout.cache = &my_layout_cache;`
+
+`draw::text()` takes a glyph cache too, followed by a [draw cache](memory.md#11.2). With one and no transform, it uses the kept pictures. Without one, or through a transform, it draws a vector font from its outlines.
+
+<a name="10.7"></a>
+
+## 10.7 Text as a shape
+
+Text in a vector font is made of outlines, so it can go anywhere a shape can. `text_edges` is laid out text as an [edge source](edges.md):
+
+![Text filled with a gradient, outlined, and with a soft shadow](images/text_effects.png)
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+const srect16 box(0, 40, 319, 199);
+const text_info info("GFX", face, 140);
+const default_text_layout layout(text_justify::center);
+const text_edges letters(box, info, layout);
+
+draw::shadow(dst, letters, rgba_pixel<32>(0, 0, 0, 160), shadow_style({4, 6}, 8));               // its shadow
+draw::rasterize(dst, letters, ink::white);                                                        // filled
+draw::rasterize(dst, stroke(letters, stroke_style(3, line_cap::butt, line_join::round)), ink::red); // outlined
+draw::filled_rectangle(dst, srect16(0, 120, 319, 239), ink::sky_blue, clip_to(letters));          // as a clip
+```
+
+Outlines are read from the font each time the shape is walked, so for something like this that's drawn repeatedly, [flatten it](edges.md#8.4). A paragraph of outlines in one shape can ask for a lot of memory at once; give the draw a [cache with a limit](memory.md#11.2) and it's done in bands.
+
+`text_edges` needs a vector font. With a raster font, `status()` says it isn't supported and nothing is drawn. `glyph_edges` is the same for a single glyph.
+
+<a name="10.8"></a>
+
+## 10.8 Encodings
+
+Text is UTF-8 unless you say otherwise. An encoding is the last argument to `text_info`:
+
+```cpp
+static const char dos[] = "\xC9\xCD\xBB"; // a corner, a line and a corner, in code page 437
+file_stream file("fixed.fon");
+win_font_decoder decoder(file);
+if (decoder.initialize() != gfx_result::success) return 1;
+const raster_font fixed(decoder);
+draw::fast_text(dst, srect16(dst.bounds()), text_info(dos, fixed, 13, text_encoding::cp437), color<rgb_pixel<16>>::white);
+```
+
+There's `utf8`, `utf16le`, `utf16be`, `latin1`, `cp437` and `cp1252`, and you can derive your own from `text_encoder`.
+
+`.fon` files are drawn in one of the PC code pages. The decoder works out which from the file, and maps Unicode to it, so UTF-8 text with accents comes out right. If a file is wrong about itself, pass an encoding to `win_font_decoder`.
+
+[→ Memory](memory.md)
 
 [← Images](images.md)
-

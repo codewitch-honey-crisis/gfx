@@ -1,53 +1,66 @@
 #### [← Back to index](index.md)
 
-<a name="8"></a>
+<a name="12"></a>
 
-# 8. Performance
+# 12. Performance
 
-GFX makes a reasonable effort to use your devices efficiently, but it works best when you understand the ramifications of what you are doing with it. In many cases, GFX will choose the most efficient way to complete the operation you gave it, but in some cases you can get better performance out of it by giving it some help. Below we'll cover the various mechanisms GFX uses to push pixels around. They are listed in order of preference, except for the final entry - asynchronous drawing, which requires special consideration and must be invoked explicitly.
+GFX picks the quickest way it can for each draw from the types involved. This is what you can do to give it better choices, with what usually matters most first.
 
-<a name="8.1"></a>
+## Draw less
 
-## 8.1 Blting
+- **Pass a clip** when you're redrawing part of something. Shapes, text and images all skip what's outside it. See [section 7.1](clipping.md#7.1).
+- **Don't cover what you've just drawn.** Fill the parts of a background that will show, rather than all of it. `rectx::split()` helps with that.
+- **Keep what doesn't change** in a bitmap, and `copy()` it. That goes for images above all: they're decoded on every draw.
 
-To blt means to do a direct copy of pixel data from one memory buffer to another. This is the fastest way to transfer data synchronously, and the most efficient way to do so overall. When available, GFX prefers blting. In order for blting to be the fastest possible, pixels should be byte aligned, such as `rgb_pixel<16>` but not `rgb_pixel<18>` and/or the entire source should be blted instead of part of it. No flipping, resizing, or pixel conversion can take place during a blt, since it is a raw memory transfer.
+## Match pixel types
 
-<a name="8.2"></a>
+- When source and destination have the **same pixel type and palette**, a copy moves whole rows of memory. Otherwise every pixel is converted.
+- Give bitmaps the byte order your display wants ([section 1.3](pixels.md#1.3)), and they never need swapping.
+- Colors are converted once for each draw. It isn't worth converting them yourself.
+- Colors for an indexed target are looked up by nearest match. Do it once with `color_for()` if you draw many small things in the same color.
 
-## 8.2 Copying
+## Draw to memory
 
-To copy means to transfer a rectangular window of data from one source to the other. Copying should use the most efficient means available to do the transfer based on the arguments. This means taking advantage of draw target features like batching. Copying asynchronously using DMA *can be* but is not necessarily the most efficient way to transfer data when an SPI bus or other DMA capable bus is involved. In order for a DMA transfer to occur no flipping, cropping, resizing or pixel conversion can occur, so the entire draw source must be copied to the destination.
+- Blending into a bitmap happens in place, a row at a time. The formats with loops of their own are RGB565, RGB888, RGBA8888 and 8-bit gray, in either byte order.
+- A custom target without `span()` is drawn to pixel by pixel. If you have a quick way to fill or to take a block, add `fill()` and `copy_from()` ([section 2.5](draw_targets.md#2.5)).
+- On devices with slow external RAM, a [strip](draw_targets.md#2.6) in internal RAM is often quicker than a whole frame outside it, even though the scene is drawn several times.
+- Alpha costs a read and some arithmetic for every pixel. Where something is opaque, use a pixel type with no alpha channel.
 
-<a name="8.3"></a>
+## Choose the right draw
 
-## 8.3 Batching
+- Use the [`fast_` draws](fast_drawing.md) for whole-pixel rectangles, level and upright thin lines, and interface text.
+- One color is quicker than a gradient. A gradient is quicker than a texture that's been rotated.
+- A [transform](transforms.md) costs little on a shape, and rather more on pixels, which have to be resampled. For quarter turns use a [`rotation`](transforms.md#6.6).
+- Shadows have a quick way for rectangles, rounded rectangles and ellipses. Other shapes go through a small mask.
 
-With most display drivers, it is dramatically more efficient to set an "address window" which is a rectangular region, and then write pixels out to that region left to right, top to bottom until the region is full rather than sending the coordinates for each pixel individually. GFX refers to this as "batching" and on supported draw targets it can dramatically reduce bus traffic and therefore increase performance. Batching isn't necessary for targets who hold a frame buffer locally in RAM, but when the frame buffer exists externally over a bus batching is a very effective way to increase pixel throughput. You don't typically use batching directly. GFX will use it when possible - that is, any time a rectangular region can be written in full - and faster means, such as blting and copying aren't available. It should be noted that copying itself may use batching to fulfill the copy. You can use it explicitly by calling `draw::batch`.
+## Use the caches
 
-<a name="8.4"></a>
+| | for |
+| --- | --- |
+| [`font_glyph_cache`](fonts.md#10.6) | any text that's drawn more than once. Usually the biggest single gain |
+| [`draw_cache`](memory.md#11.2) | anti-aliased shapes, gradients, dithering |
+| [`text_layout_cache`](fonts.md#10.6) | text that wraps or is centered |
+| [`edge_list`](edges.md#8.4) | dashed and wide strokes, outlines of text, and clips used many times |
 
-## 8.4 RLE Transmission
+## Feed the decoders
 
-In many cases, when drawing non-rectangular regions - including raster fonts with transparent backgrounds, polygons and sprites - GFX will attempt to run-length encode horizontal runs of pixels of the same color and send them out as a unit to reduce bus traffic. This happens automatically during drawing operations.
+- Read fonts and images from memory if you can. From an SD card, a glyph cache is worth more than anything else.
+- Draw JPEGs at 1/2, 1/4 or 1/8 when you can choose. Those sizes come straight out of the decoder.
+- TinyVG is quicker to read than SVG.
 
-<a name="8.5"></a>
+## Measure
 
-## 8.5 Asynchronous drawing
+`draw_cache::high_water()` tells you how much a draw wanted. A `stats_allocator` tells you what a piece of code really uses:
 
-In GFX, asynchronicity is kept as simple to use as possible. While it can be much simpler than doing asynchronous operations in other libraries, it still requires the same sort of considerations in order to get any benefit out of it.
+```cpp
+stats_allocator stats(default_allocator());
+draw_cache measured(stats);
+draw::ellipse(dst, srect16(10, 10, 309, 229), color<rgb_pixel<16>>::white, stroke_style(12), measured);
+printf("%d bytes at most, in %d allocations\n", int(stats.peak()), int(stats.allocations()));
+```
 
-Asynchronicity is entirely dependent on the capabilities of the draw target. In practice, this usually means that only devices operating over SPI on supported platforms will actually complete an operation asynchronously. When those conditions are not met, a synchronous operation occurs instead. That way, you can call `_async` methods safely even when the hardware doesn't support it - you simply won't get the benefits.
+Build with optimization on when you time things. Most of GFX is templates that count on being inlined, and a debug build can be many times slower.
 
-Due to GFX simplifying asynchronous calls, and due to the different characteristics of different platforms, asynchronous behavior isn't entirely defined by GFX itself. Instead the details are often dependent on the platform. For example, under Arduino, only one asynchronous operation may be "in the air" at once per draw target on an ESP32, but under the ESP-IDF several can be pending at once, chaining one after the other. Once the maximum number of pending operations is reached further attempts will block until there is a free spot in the asynchronous queue. You can wait for all pending operations for a draw target using `draw::wait_all_async(target)`.
+[→ Configuration](configuration.md)
 
-The primary method to benefit from this feature is `draw::bitmap_async<>()`. The other methods are provided for a couple of reasons. First, in the future it may be possible to make the other operations much more asynchronous, pending future hardware. Second, on some platforms, like the ESP-IDF switching from an asynchronous operation to a synchronous operation requires the framework to wait for all pending asynchronous operations to complete before the synchronous operation can be started. Therefore, to keep things asynchronous, it may be desirable to continue asynchronous draws so you don't end up blocking during a DMA transfer.
-
-For your DMA transfer to be beneficial you need the amount of data you are transferring to be significant enough that it overcomes the extra upfront overhead of transferring it using DMA. Asynchronously transferring a 320x16@16-bit buffer will get you better results than a 16x16@16-bit one. As before, you cannot crop, convert, flip, or resize if you want full asynchronicity. Transfer the entire draw source to the destination unchanged. Furthermore, with most MCUs, the buffer must be in DMA capable RAM or the transfer will fail.
-
-The other way to easily take advantage of asynchronicity is with `draw::batch_async<>()` which can do DMA transfers as you draw. This is really simple to do, as it's all automatically handled when you do asynchronous user level batching.
-
-
-[→ Tools](tools.md)
-
-[← Streams](streams.md)
-
+[← Memory](memory.md)

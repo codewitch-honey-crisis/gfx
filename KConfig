@@ -1,12 +1,156 @@
 menu "HTCW GFX Configuration"
 
-    config HTCW_GFX_NO_SWAP
-        bool "Disable color byte order reversal"
-        default n
-        help
-            When enabled, disables automatic byte swapping for color values.
-            Most MCUs are little-endian and most displays are big-endian,
-            so swapping is usually needed. Disable this only if your display
-            uses the same endianness as the MCU.
+    menu "Features"
+
+        config HTCW_GFX_NO_FLOATING_POINT
+            bool "Leave out the floating point API"
+            default n
+            help
+                Leaves out everything that takes or gives a float: channelr,
+                pointr, matrixr, geometryr and so on. The drawing itself is
+                fixed point either way.
+
+        config HTCW_GFX_STRICT
+            bool "Warn about every ignored gfx_result"
+            default n
+            help
+                Makes ignoring any gfx_result a compiler warning. Without it,
+                only calls that allocate or do I/O warn.
+
+        config HTCW_GFX_NO_STL
+            bool "Don't include <iterator>"
+            default n
+            help
+                <iterator> is the only standard library header gfx uses.
+                Without it, gfx's iterators don't work with std:: algorithms.
+
+    endmenu
+
+    menu "Memory"
+
+        config HTCW_GFX_STATIC_HEAP
+            bool "Give gfx a heap of its own, in static memory"
+            default n
+            help
+                gfx's default allocator takes memory from an array that's set
+                aside when the program is linked, rather than from malloc. So
+                gfx can't use up the system's heap, or fragment it, and what
+                it can use is known from the start. It isn't thread safe,
+                unless GFX_STATIC_HEAP_LOCK() and GFX_STATIC_HEAP_UNLOCK()
+                are defined.
+
+        config HTCW_GFX_STATIC_HEAP_SIZE
+            int "Size of gfx's heap (bytes)"
+            depends on HTCW_GFX_STATIC_HEAP
+            range 1024 67108864
+            default 65536
+            help
+                Any size will do. static_heap().high_water() says how much
+                of it a program has used.
+
+        config HTCW_GFX_STATIC_HEAP_IN_PSRAM
+            bool "Put gfx's heap in PSRAM"
+            depends on HTCW_GFX_STATIC_HEAP && SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+            default n
+            help
+                It's slower than internal RAM, and there's more of it.
+
+        config HTCW_GFX_NO_DRAW_HEAP
+            bool "Keep draws without a cache off the heap"
+            default n
+            help
+                Draws without a cache use the stack rather than the heap.
+
+        config HTCW_GFX_DRAW_SCRATCH_SIZE
+            int "Most heap a draw without a cache takes (bytes)"
+            depends on !HTCW_GFX_NO_DRAW_HEAP
+            range 512 1048576
+            default 4096
+
+        config HTCW_GFX_DRAW_CACHE_STACK_SIZE
+            int "Stack buffer for draws with no other memory (bytes)"
+            range 256 16384
+            default 512
+            help
+                Make sure that the tasks that draw have the stack for it.
+
+        config HTCW_GFX_SHADOW_STACK_SIZE
+            int "Stack buffer for shadows with no other memory (bytes)"
+            range 256 16384
+            default 512
+            help
+                Make sure that the tasks that draw have the stack for it.
+
+        config HTCW_GFX_SHADOW_MASK_SIZE
+            int "Most of a cache that a shadow's mask takes (bytes)"
+            range 256 1048576
+            default 8192
+
+        config HTCW_GFX_GLYPH_STACK_SIZE
+            int "Stack buffer for glyphs that aren't cached (bytes)"
+            range 64 16384
+            default 256
+
+        config HTCW_GFX_IMAGE_STACK_SIZE
+            int "Stack buffer for image pixels (bytes)"
+            range 64 16384
+            default 512
+            help
+                Used on draw targets with a copy_from().
+
+        config HTCW_GFX_VECTOR_IMAGE_CACHE_SIZE
+            int "Most memory a vector image without a cache takes (bytes)"
+            range 1024 1048576
+            default 16384
+            help
+                What it takes to rasterize in, when it's drawn without a cache.
+
+        config HTCW_GFX_HUFFMAN_BITS
+            int "Size of the PNG and JPEG decoders' tables (bits)"
+            range 4 12
+            default 9
+            help
+                Smaller is slower and takes less RAM.
+
+    endmenu
+
+    menu "Smaller code"
+
+        config HTCW_GFX_NO_DIRECT_ROWS
+            bool "Leave out the loops that write straight to a bitmap's rows"
+            default n
+            help
+                Takes less flash, and is slower.
+
+        config HTCW_GFX_RASTER_SMALL
+            bool "Use a smaller rasterizer"
+            default n
+            help
+                Takes less flash, and is slower. It leaves out the shortcuts
+                for thin lines and the sides of rectangles as well.
+
+        config HTCW_GFX_PAINT_SMALL
+            bool "Use smaller gradients and textures"
+            default n
+            help
+                Takes less flash, and is slower. Texture filtering comes out
+                very slightly different.
+
+        config HTCW_GFX_NO_THIN_LINES
+            bool "Leave out the shortcut for thin lines"
+            depends on !HTCW_GFX_RASTER_SMALL
+            default n
+
+        config HTCW_GFX_NO_SQUEEZE
+            bool "Leave out the shortcut for the straight sides of rectangles"
+            depends on !HTCW_GFX_RASTER_SMALL
+            default n
+
+        config HTCW_GFX_NO_MIRROR
+            bool "Leave out the shortcut for small round shapes"
+            depends on !HTCW_GFX_RASTER_SMALL
+            default n
+
+    endmenu
 
 endmenu

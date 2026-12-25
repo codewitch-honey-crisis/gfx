@@ -1,4 +1,4 @@
-#ifndef GFX_H
-#define GFX_H
+#ifndef HTCW_GFX_H
+#define HTCW_GFX_H
 #include "gfx.hpp"
 #endif

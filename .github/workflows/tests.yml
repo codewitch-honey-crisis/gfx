@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_call:   # publish.yml runs these before it publishes a tag
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            options: ""
+          - name: progmem
+            options: "-DGFX3_TEST_PROGMEM_EMULATE=ON"
+          - name: no floating point
+            options: "-DCMAKE_CXX_FLAGS=-DGFX_NO_FLOATING_POINT"
+          - name: static heap
+            options: "-DGFX3_TEST_STATIC_HEAP=268435456"
+          - name: static heap and another default
+            options: "-DGFX3_TEST_STATIC_HEAP=65536 -DGFX3_TEST_OTHER_DEFAULT=ON"
+    name: desktop (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S tests -B tests/build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      - name: Build
+        run: cmake --build tests/build -j 4
+      - name: Test
+        run: ctest --test-dir tests/build --output-on-failure
+
+  avr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the AVR toolchain and simulator
+        run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc simavr
+      - name: Fetch the dependencies
+        run: cmake -S tests -B tests/build
+      - name: Build and test
+        run: sh tests/avr/run.sh

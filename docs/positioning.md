@@ -1,73 +1,147 @@
 #### [← Back to index](index.md)
 
-<a name="6"></a>
+<a name="3"></a>
 
-# 6. Positioning
+# 3. Positioning
 
-Positioning elements and getting metrics is a common utilitarian task in GFX and to that end several structures are provided to facilitate it. These structures include points, sizes, rectangles, and paths. All of the positioning and metric structures in GFX are templatizes such that you can declare for example, `pointx<int>` for a point with `int` `x` and `y` coordinates. However, GFX tends to use the `int16_t` and `uint16_t` instantiations of these, aliased as for example `spoint16` and `point16` respectively.
+Points, sizes, rectangles and paths say where things go. They're templates over their coordinate type, with aliases for the useful ones:
 
-These structures are mutable, but in most cases their manipulation methods will return a new instance of type with new values in it. For example, `rect16`'s `crop()` method returns a new `rect16`.
+| | signed 16-bit | unsigned 16-bit | signed 32-bit | real |
+| --- | --- | --- | --- | --- |
+| point | `spoint16` | `point16` | `spoint32` | `pointr` |
+| size | `ssize16` | `size16` | `ssize32` | `sizer` |
+| rectangle | `srect16` | `rect16` | `srect32` | `rectr` |
+| path | `spath16` | `path16` | `spath32` | `pathr` |
+| read-only path | `const_spath16` | `const_path16` | `const_spath32` | `const_pathr` |
 
-The exception are methods that end with `_inplace`. Such methods modify an existing structure.
+"Real" is `float`, and an `r` on the end of a name in GFX always means that.
 
-<a name="6.1"></a>
+Drawing uses the signed ones, since a shape can start off the edge. A target's own dimensions, and rectangles within a source, are unsigned. Convert with a cast: `(srect16)bmp.bounds()`.
 
-## 6.1 Points
+As with [pixels](pixels.md#1.2), a plain verb returns a changed copy and an `_in_place` one changes the object.
 
-A point is a single coordinate on a 2D cartesian plane. As above, typically in GFX, coordinates are expressed using 16-bit signed and unsigned integers. `spoint16` and `point16` are staples for this and represent a point with signed coordinates and a point with unsigned coordinates, respectively. Each point contains an `x` and `y` value as well as several methods for manipulating them, such as `offset()` as well as methods for doing computations on them, such as `intersects()`.
+<a name="3.1"></a>
 
-```cpp
-point16 pt(5,7);
-pt = pt.offset(-5,3);
-// prints "pt is (0,10)"
-printf("pt is (%d,%d)\r\n",(int)pt.x,(int)pt.y);
-```
-
-<a name="6.2"></a>
-
-## 6.2 Sizes
-
-A size is a set of 2D dimensions representing a rectangular area. Its members include `width` and `height` plus some utility methods, such as `bounds()` which returns a bounding rectangle anchored to (0,0). The common sizes are `ssize16` for a signed size, and `size16` for an unsigned size.
+## 3.1 Points and sizes
 
 ```cpp
-size16 sz(10,10);
-// prints "sz is (10,10)"
-printf("sz is (%d,%d)\r\n",(int)sz.width,(int)sz.height);
+spoint16 pt(5, 7);
+pt = pt.offset(-5, 3);        // (0, 10)
+pt.offset_in_place(1, 1);     // (1, 11)
+
+size16 sz(320, 240);
+rect16 r = sz.bounds();       // (0, 0) to (319, 239)
+size16 turned = sz.flip();    // 240x320
 ```
 
-<a name="6.3"></a>
+<a name="3.2"></a>
 
-## 6.3 Rectangles
+## 3.2 Rectangles
 
-Rectangles are where things start to get involved. The idea behind them remains simple - they are a two coordinate structure specifying the upper left and lower right points of a rectangular area. Despite this simplicity, there is a lot you can do with them, and they have an API to match. Their main members are `x1`, `y1`, `x2` and `y2` representing both points in the rectangle. The most common rectangle types are `srect16` and `rect16` for signed and unsigned rectangles respectively.
-
-Rectangles can be cropped, inflated/deflated, offset, centered, flipped in orientation/normalized, and hit tested with points and other rectangles. Due to their flexibility, rectangles are often taken wherever two coordinates are needed, such as when drawing lines.
+A rectangle is two corners, and **both are inside it**. `srect16(0, 0, 9, 9)` is 10 pixels wide.
 
 ```cpp
-// create a 10x10 rect
-rect16 r(0,0,9,9);
-// move the rect to (10,10)
-r = r.offset(10,10); 
-// prints 10
-printf("width = %d\r\n",r.width());
+srect16 a(10, 10, 109, 59);                       // corners
+srect16 b(spoint16(10, 10), ssize16(100, 50));    // the same, as a location and a size
+srect16 circle(spoint16(60, 60), 20);             // a square of 40 around a center
+
+const srect16 screen(dst.bounds());
+srect16 mid = a.center(screen);                   // moved to the middle
+srect16 inner = mid.inflate(-4, -4);              // 4 smaller on every side
+srect16 below = inner.offset(0, 60);
+srect16 seen = below.crop(screen);                // the part on the screen
+bool overlap = inner.intersects(below);
+bool hit = inner.intersects(spoint16(160, 120));  // is a point in it?
+bool holds = mid.contains(inner);
+srect16 both = inner.merge(below);                // the smallest around the two
 ```
 
-<a name="6.4"></a>
+`split()` gives you the pieces left when one rectangle is cut out of another, which is useful for working out what to redraw.
 
-## 6.4 Paths
+Corners can be in either order. That's how a rectangle doubles as a line: `draw::line(dst, srect16(0, 100, 50, 0), ...)` runs up and to the right. `normalize()` puts them in order.
 
-Paths are a series of points usually used to determine the boundaries of a polygon. All points in a path are of the same type. An `spath16` consists of a `size()` and an array of that size of `spoint16` points that make up the path. For polygons, these should be in clockwise order. `path16` similarly, contains `point16` structures.
+<a name="3.3"></a>
+
+## 3.3 Paths
+
+A path is a view of an array of points: a pointer and a count. It doesn't copy or own them, so the array has to outlive it. Most draws take the array itself:
 
 ```cpp
-// A 32x32 triangle via a path
-spoint16 path_points[] = {spoint16(0,31),spoint16(15,0),spoint16(31,31)};
-spath16 path(3,path_points);
-// offset it so it starts at (10,20)
-path.offset_inplace(10,20); 
+static const spoint16 triangle[] = {{160, 40}, {240, 180}, {80, 180}};
+draw::filled_polygon(dst, triangle, color<rgb_pixel<16>>::sea_green);
+
+const_spath16 path(triangle);
+srect16 around = path.bounds();
+bool inside = path.intersects(spoint16(160, 100), true); // true: as a filled polygon
 ```
-It should be noted that unlike other structures, path manipulation members do not return a copy of the path. This is because doing so would require allocating memory - something GFX is loathe to do for you except as required, and usually temporarily. Avoiding casual allocations like this keeps heap fragmentation down.
 
-[→ Streams](streams.md)
+As a path is a view, there are no copies to return, and everything that changes one ends in `_in_place`:
+```cpp
+spoint16 points[] = {{0, 0}, {40, 0}, {20, 30}};
+spath16 path(points);
+path.offset_in_place(100, 50); // moves the points in the array
+```
 
-[← Drawing](drawing.md)
+You can go over a path, as you can [anything else like it](draw_targets.md#2.3.1). One in flash gives you copies of its points, and any other the points themselves:
+```cpp
+static const spoint16 points[] = {{0, 0}, {40, 0}, {20, 30}};
+int lowest = 0;
+for (const spoint16& p : const_spath16(points)) lowest = p.y > lowest ? p.y : lowest;
+```
 
+For shapes with curves, see [geometry](drawing.md#4.4).
+
+<a name="3.4"></a>
+
+## 3.4 Fractions of a pixel
+
+The [anti-aliased draws](drawing.md) place things more finely than a pixel. Rather than have a version of each for every number type, they take small types that convert from anything:
+
+| parameter type | takes | held as |
+| --- | --- | --- |
+| `coord` | a width, a radius, a position | 24.8 fixed point |
+| `coord_point`, `coord_rect`, `coord_path` | any point, rectangle or path | 24.8 |
+| `corner_radii` | one radius, or a size with two | 24.8 |
+| `scalar`, `scalar_point` | matrix terms, scales, gradient points | 16.16 |
+| `angle` | degrees, clockwise from east (3 o'clock) | 16.16 |
+
+You don't need to name them. Pass an integer, a `float`, or a fixed-point number, and it converts:
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+draw::line(dst, srect16(10, 10, 200, 60), ink::white, 3);             // integers
+draw::line(dst, rectr(10, 30.5f, 200, 80.25f), ink::white, 2.5f);     // floats
+draw::arc(dst, srect16(40, 100, 119, 179), ink::orange, 0, 112.5f, 6);
+
+const fixed24_8 width = fixed24_8(5) / fixed24_8(2);                  // 2.5, with no floating point
+draw::line(dst, srect16(10, 50, 200, 100), ink::white, width);
+```
+
+Floats are only a way to write the number. They're converted once, and the drawing itself is integer math. On a chip with no FPU, integers and `fixed24_8` avoid them altogether, and [GFX_NO_FLOATING_POINT](configuration.md) makes sure of it.
+
+The `fast_` draws and clip rectangles take whole numbers only.
+
+<a name="3.5"></a>
+
+## 3.5 Pixels and corners
+
+There are two ways to read a coordinate, and GFX uses both. It's worth knowing which is which.
+
+**Rectangles name pixels.** `(x1, y1)` and `(x2, y2)` are pixels that are both in the shape. So a filled `srect16(10, 10, 19, 19)` covers ten pixels each way. This goes for every draw that takes a rectangle, and for the lines of `polyline()` and `polygon()`, which run through the centers of the pixels they name. The anti-aliased draws land on the same pixels as their `fast_` twins, with smoother edges. A fraction moves an edge by that much.
+
+A line's ends are the one surprise. `draw::line()` runs from the center of the first pixel to the center of the last, so with the default `line_cap::butt` it covers half of each. `line_cap::square` covers them wholly, as `fast_line()` does.
+
+**Geometry names corners.** In a [`geometry`](drawing.md#4.4), and for the points of `filled_polygon()`, coordinates are the lines between pixels, as in SVG. A square from (10, 10) to (20, 20) covers pixels 10 to 19.
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+// these two cover the same 10x10 pixels
+draw::filled_rectangle(dst, srect16(10, 10, 19, 19), ink::red);
+geometry square(default_allocator());
+square.rectangle(10, 10, 10, 10); // x, y, width, height
+draw::filled_path(dst, square, ink::red);
+```
+
+[→ Drawing](drawing.md)
+
+[← Draw targets](draw_targets.md)

@@ -1,556 +1,308 @@
 #### [← Back to index](index.md)
 
-<a name="5"></a>
+<a name="4"></a>
 
-# 5. Drawing
+# 4. Drawing
 
-The `draw` class facilitates all high level drawing operations through a series of static template methods. It is the go to class for doing most of the significant things you can do with GFX, and mastering it is a key component of mastering GFX. The draw class primarily serves to manipulate draw targets on your behalf by doing this such as drawing lines and bitmaps on them.
+Everything is drawn by the functions in the `draw` namespace. They come in two families:
 
-All `draw` methods take a draw destination as their first parameter, and typically a positioning element within that destination (such as a rect or a path) as the second parameter. The parameters that follow depend on the operation. While the methods are template methods, all template arguments can be inferred from the method arguments so using `<...>` shouldn't be necessary. All drawing operations also take a pointer to an optional clipping rectangle that can be used to crop the draw to the indicated rectangular window. 
+- **The anti-aliased draws**: `draw::line`, `draw::filled_ellipse`, `draw::text` and so on. Smooth edges, any [paint](#4.5), fractions of a pixel, [transforms](transforms.md) and [clip shapes](clipping.md). They're the subject of this section.
+- **The `fast_` draws**: `draw::fast_line`, `draw::fast_filled_ellipse`. One color, hard edges, whole pixels, and no rasterizer. They have [a section of their own](fast_drawing.md).
 
-The `draw` class takes signed coordinates for its destination coordinates and unsigned coordinates for its source coordinates. The reason is so destinations can be drawn partially off the left and top of the screen, while it doesn't make sense to copy from a source outside of its bounds. That is the reason for the seeming inconsistency. It is by design.
+They mix freely. Both draw to any [draw destination](draw_targets.md), and land on the same pixels.
 
-When drawing, the colors and draw sources used can be specified using nearly any pixel format, with some restrictions applying to indexed pixels. You can even pass in colors that have an alpha channel to facilitate alpha blending. If you pass a color into a grayscale device, it will be converted to grayscale. Color models are also converted. Indexed colors are matched from their nearest equivelent.
+![Filled and stroked versions of a rectangle, rounded rectangle, ellipse, arc and polygon](images/shapes.png)
 
-<a name="5.1"></a>
+<a name="4.1"></a>
 
-## 5.1 Basic drawing elements
+## 4.1 How draws are called
 
-Basic drawing elements include points and lines as well as rectangles, elipses, arcs, rounded rectangles and polygons plus filled versions of the same. These are again, all accessed as static methods off the draw class.
+The arguments always come in the same order. Leave out what you don't need:
+
+> **destination**, **where**, **paint**, *what shapes it* (radii, angles, width...), *transform*, *cache*, *clip*
 
 ```cpp
-// draws a point at the specified 
-// location and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result point(Destination& destination, 
-        spoint16 location,
-        PixelType color,
-        const srect16* clip=nullptr);
+using ink = color<rgb_pixel<16>>;
+const srect16 r(20, 20, 139, 99);
 
-// draws a line with the specified 
-// start and end point and of the 
-// specified color, with an optional 
-// clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result line(Destination& destination, 
-        const srect16& rect, 
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a rectangle with the specified
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result rectangle(Destination& destination, 
-        const srect16& rect,
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a filled rectangle with the specified
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result filled_rectangle(Destination& destination, 
-        const srect16& rect,
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws an ellipse with the specified
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result ellipse(Destination& destination,
-        const srect16& rect, 
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a filled ellipse with the specified
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result filled_ellipse(Destination& destination,
-        const srect16& rect,
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws an arc with the specified 
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-// the orientation of the rectangle
-// determines that of the arc.
-template<typename Destination,typename PixelType>
-static gfx_result arc(Destination& destination,
-        const srect16& rect,
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a filled arc with the specified 
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-// the orientation of the rectangle
-// determines that of the arc.
-template<typename Destination,typename PixelType>
-static gfx_result filled_arc(Destination& destination,
-        const srect16& rect,
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a rounded rectangle with the specified
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result rounded_rectangle(Destination& destination,
-        const srect16& rect,
-        float ratio, 
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a filled rounded rectangle with the specified 
-// bounds and of the specified color, 
-// with an optional clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result filled_rounded_rectangle(Destination& destination,
-        const srect16& rect,
-        const float ratio, 
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a polygon with the specified
-// path and color, with an optional 
-// clipping rectangle
-template<typename Destination,typename PixelType>
-static gfx_result polygon(Destination& destination,
-        const spath16& path, 
-        PixelType color,
-        const srect16* clip=nullptr);
-
-// draws a filled polygon with the specified
-// path and color, with an optional clipping
-// rectangle
-template<typename Destination,typename PixelType>
-static gfx_result filled_polygon(Destination& destination,
-        const spath16& path, 
-        PixelType color,
-        const srect16* clip=nullptr);
+draw::filled_rounded_rectangle(dst, r, ink::teal, 12);                              // the least you can say
+draw::filled_rounded_rectangle(dst, r, ink::teal, 12, cache);                       // with scratch memory
+draw::filled_rounded_rectangle(dst, r, ink::teal, 12, srect16(0, 0, 79, 239));      // with a clip
+draw::filled_rounded_rectangle(dst, r, ink::teal, 12, matrix::create_rotate(10));   // through a transform
+draw::filled_rounded_rectangle(dst, r, ink::teal, 12, matrix::create_rotate(10), cache, srect16(0, 0, 79, 239));
 ```
-There are also `_async` versions of these methods, although their use is not recommended in most scenarios.
 
-Here's an example of drawing some basic shapes:
+- **The paint** is a color of any pixel type, or a [gradient, texture](#4.5) or bitmap.
+- **The transform** is a [matrix](transforms.md). It moves the shape and its paint.
+- **The cache** is [scratch memory](memory.md#11.2). It makes some draws faster and never changes what they look like.
+- **The clip** is a rectangle or a [shape](clipping.md), in the destination's coordinates.
+
+Without a cache, the last argument can be an `allocator&` for the draw's scratch memory. See [section 11.3](memory.md#11.3).
+
+Draws return a `gfx_result`: `gfx_result::success`, or what went wrong. Something wholly outside the destination isn't an error. Define `GFX_STRICT` to get a compiler warning for each result you ignore.
+
+A shape is drawn as a whole, so a translucent one never doubles up on itself, even where a line crosses its own path.
+
+<a name="4.2"></a>
+
+## 4.2 Filled shapes
+
+| draw | its own arguments |
+| --- | --- |
+| `filled_rectangle(dst, bounds, paint)` | |
+| `filled_rounded_rectangle(dst, bounds, paint, radii)` | one radius, or a size for uneven corners |
+| `filled_ellipse(dst, bounds, paint)` | |
+| `filled_arc(dst, bounds, paint, start_angle, end_angle)` | a pie wedge |
+| `filled_polygon(dst, path, paint, rule)` | |
+| `filled_path(dst, shape, paint, rule)` | a [geometry](#4.4), or any [edge source](edges.md) |
 
 ```cpp
-rgb_pixel<24> px;
-spoint16 tpa[3];
-const uint16_t sw =
-    min(lcd.dimensions().width, lcd.dimensions().height) / 4;
-for (int i = 0; i < 30; ++i) {
-    px.channel<channel_name::R>((rand() % 256));
-    px.channel<channel_name::G>((rand() % 256));
-    px.channel<channel_name::B>((rand() % 256));
-    srect16 sr(0, 0, rand() % sw + sw, rand() % sw + sw);
-    sr.offset_inplace(rand() % (lcd.dimensions().width - sr.width()),
-                        rand() % (lcd.dimensions().height - sr.height()));
-    switch (rand() % 4) {
-        case 0:
-            draw::filled_rectangle(lcd, sr, px);
-            break;
-        case 1:
-            draw::filled_rounded_rectangle(lcd, sr, .1, px);
-            break;
-        case 2:
-            draw::filled_ellipse(lcd, sr, px);
-            break;
-        case 3:
-            // draw a triangle
-            tpa[0] = {int16_t(((sr.x2 - sr.x1) / 2) + sr.x1), sr.y1};
-            tpa[1] = {sr.x2, sr.y2};
-            tpa[2] = {sr.x1, sr.y2};
-            spath16 path(3, tpa);
-            draw::filled_polygon(lcd, path, px);
-            break;
-    }
+using ink = color<rgb_pixel<16>>;
+draw::filled_ellipse(dst, srect16(spoint16(60, 60), 40), ink::coral);              // a circle, by center and radius
+draw::filled_arc(dst, srect16(120, 20, 199, 99), ink::gold, -90, 30);              // from the top, a third of the way around
+draw::filled_rounded_rectangle(dst, srect16(220, 20, 299, 99), ink::plum, ssize16(30, 10));
+```
+
+**Angles** are in degrees, start at east (3 o'clock), and go clockwise. Draws go from the start angle to the end angle; if that's 0 or less nothing is drawn, and 360 or more is the whole ellipse. Fractions are fine.
+
+**The fill rule** decides what's inside a shape that crosses itself. `fill_rule::non_zero` is the default. With `fill_rule::even_odd`, places covered twice are holes.
+
+<a name="4.3"></a>
+
+## 4.3 Strokes
+
+Leave `filled_` off and you get the outline, at any width:
+
+| draw | its own arguments |
+| --- | --- |
+| `line(dst, line, paint, width, cap)` | the line is a rectangle's two corners |
+| `polyline(dst, path, paint, width, cap, join, miter_limit)` | open |
+| `polygon(dst, path, paint, width, join, miter_limit)` | closed |
+| `rectangle(dst, bounds, paint, width, join, miter_limit)` | |
+| `rounded_rectangle(dst, bounds, paint, radii, width)` | |
+| `ellipse(dst, bounds, paint, width)` | |
+| `arc(dst, bounds, paint, start_angle, end_angle, width, cap)` | |
+| `path(dst, geometry, paint, width, cap, join, miter_limit)` | |
+
+The width is 1 unless you give one. A stroke is centered on the shape's line, half of it on each side.
+
+![The three line caps, the three line joins, and dashes](images/strokes.png)
+
+Each of them also takes a `stroke_style` where the width would go. That holds the width, cap, join and miter limit together, and it's how you get dashes:
+
+```cpp
+using ink = color<rgb_pixel<16>>;
+draw::line(dst, srect16(20, 20, 299, 20), ink::white, 6, line_cap::round);
+
+static const int16_t dashes[] = {12, 6}; // 12 on, 6 off. It's held by reference, so it has to outlive the draw
+const stroke_style marching = stroke_style(3, line_cap::butt, line_join::round).dashed(dashes);
+draw::rounded_rectangle(dst, srect16(40, 40, 199, 139), ink::yellow, 16, marching);
+
+// the third argument to dashed() is where in the pattern to start: change it to make the dashes crawl
+draw::rectangle(dst, srect16(220, 40, 299, 139), ink::yellow, stroke_style(2).dashed(dashes, 2, 9));
+```
+
+Dashes of length 0 with round caps make dots.
+
+<a name="4.4"></a>
+
+## 4.4 Geometry
+
+A `geometry` is a shape of any kind, recorded as commands: moves, lines, curves, arcs, and whole basic shapes. The commands are SVG's, so what you'd write in a path's `d` attribute goes across one for one.
+
+```cpp
+geometry heart(default_allocator());
+heart.move_to(44, 80);                       // M 44 80
+heart.cubic_to(-30, 30, 14, -20, 44, 18);    // C -30 30, 14 -20, 44 18
+heart.cubic_to(74, -20, 118, 30, 44, 80);
+heart.close();                               // Z
+
+using ink = color<rgb_pixel<16>>;
+draw::filled_path(dst, heart, ink::crimson);
+draw::path(dst, heart, ink::white, 3, line_cap::round, line_join::round);
+```
+
+| | |
+| --- | --- |
+| lines | `move_to`, `line_to`, `horizontal_line_to`, `vertical_line_to`, `close` |
+| curves | `quad_to`, `smooth_quad_to`, `cubic_to`, `smooth_cubic_to`, `arc_to` |
+| shapes | `rectangle`, `ellipse`, `circle`, `line`, `polyline`, `polygon` |
+
+- Each path command takes a last argument that's `true` unless you say otherwise. `false` makes its coordinates relative to where the last one ended, like SVG's lowercase letters.
+- Coordinates are [corners, not pixels](positioning.md#3.5).
+- Memory is a buffer, an allocator, or a buffer first and then an allocator. A command that doesn't fit returns `gfx_result::out_of_memory` and leaves the geometry as it was. `clear()` empties it for reuse.
+- `geometry` keeps coordinates in 24.8 fixed point. `geometry16` takes half the memory, for shapes within 2047 pixels. `geometryr` is in floats.
+
+Only the commands are kept. Curves are cut into lines as the shape is drawn, finely enough for the size it comes out at. [Section 8](edges.md) is about how, and about keeping the lines when it's worth it.
+
+<a name="4.5"></a>
+
+## 4.5 Paints
+
+Wherever an anti-aliased draw takes a color, it takes a paint.
+
+![A linear, radial and conic gradient, a texture, and the four ways to spread](images/paints.png)
+
+### Gradients
+
+A gradient runs through an array of stops, each a position from 0 to 1 and a color. The stops are held by reference, so keep them around:
+
+```cpp
+using ink = color<rgb_pixel<24>>;
+static const gradient_stop<rgb_pixel<24>> stops[] = {{0.0f, ink::royal_blue}, {0.5f, ink::khaki}, {1.0f, ink::crimson}};
+
+const srect16 r(20, 20, 139, 99);
+draw::filled_rectangle(dst, r, linear_gradient(r.top_left(), r.bottom_right(), stops));           // between two points
+draw::filled_ellipse(dst, r.offset(140, 0), radial_gradient(spoint16(220, 60), 60, stops));       // a center and a radius
+draw::arc(dst, srect16(100, 120, 199, 219), conic_gradient(spoint16(150, 170), 135, stops), 135, 405, 14); // a sweep, for gauges
+```
+
+`radial_gradient` also has SVG's full form, with a focal point. Colors with alpha work, so a gradient can fade to nothing.
+
+`spread_method` says what happens past the ends: `pad` carries the end color on, `repeat` starts over, `reflect` goes back and forth, and `none` draws nothing.
+
+**A paint's coordinates are the shape's**, not relative to it. Two shapes drawn with one gradient share it, as if they were cut from the same sheet.
+
+### Textures
+
+Any draw source can be a paint. A `texture` places it:
+
+```cpp
+const srect16 r(20, 20, 179, 119);
+draw::filled_rounded_rectangle(dst, r, texture(photo, r.top_left()), 16);                  // tiled from the corner
+draw::filled_ellipse(dst, r, texture(photo, photo.bounds(), r));                           // stretched to fit
+draw::filled_rectangle(dst, r, texture(photo, matrix::create_rotate(30).scale(0.5f, 0.5f))); // turned and tiled
+```
+
+After the placement come the spread, how it's [resampled](transforms.md#6.5), and an opacity from 0 to 255. Passing a bitmap itself as the paint is a texture tiled from (0, 0).
+
+### Choosing at run time
+
+Each kind of paint is a type of its own. `any_paint` holds whichever you put in it, with no heap:
+
+```cpp
+using color_t = rgba_pixel<32>;
+static const gradient_stop<color_t> stops[] = {{0.0f, color<color_t>::white}, {1.0f, color<color_t>::black}};
+const bool fancy = true;
+any_paint<color_t> paint = color<color_t>::gray;
+if (fancy) paint = linear_gradient(point16(0, 0), point16(0, 100), stops);
+draw::filled_rectangle(dst, srect16(0, 0, 99, 99), paint);
+```
+
+<a name="4.6"></a>
+
+## 4.6 Copying
+
+`draw::copy()` puts pixels from any draw source onto any destination. It converts formats, blends if the source has alpha, and takes the fastest way the two types allow.
+
+```cpp
+draw::copy(dst, spoint16(10, 10), photo);                                 // all of it
+draw::copy(dst, spoint16(90, 10), photo, rect16(8, 8, 39, 39));           // part of it
+draw::copy(dst, spoint16(150, 10), photo, copy_mode::blend, 128);         // at half opacity
+draw::copy(dst, spoint16(0, 0), photo, copy_mode::blend,                  // stretched to a rectangle
+           matrix::create_fit_to(ssize16(photo.dimensions()), srect16(10, 80, 169, 199)));
+draw::copy(dst, spoint16(190, 80), photo, copy_mode::blend,               // cut to a shape
+           clip_to(ellipse_edges(srect16(190, 80, 253, 127))));
+```
+
+- `copy_mode::blend` is the default. `copy_mode::replace` writes the source's pixels as they are, alpha included: for putting back something you saved, say.
+- Source and destination can be the same bitmap, and can overlap. That's how you scroll.
+- With a transform, a third choice is how to [resample](transforms.md#6.5).
+- A bitmap with alpha does what sprites are for: `rgba_pixel<32>`, or anything smaller that has an alpha channel.
+
+<a name="4.7"></a>
+
+## 4.7 Icons
+
+An icon is a picture made of alpha alone. It says how opaque each pixel is, and you supply the color when you draw. An 8-bit icon is an `alpha_pixel<8>` bitmap; 1, 2 and 4 bits work as well.
+
+![An icon in a color, turned, in a gradient, rotated, and inverted](images/icons.png)
+
+```cpp
+static static_bitmap<alpha_pixel<4>, 32, 32> dot; // draw one with any draw
+draw::filled_ellipse(dot, srect16(2, 2, 29, 29), alpha_pixel<4>(15));
+
+using ink = color<rgb_pixel<16>>;
+draw::icon(dst, spoint16(10, 10), dot, ink::orange);
+draw::icon(dst, spoint16(50, 10), dot, ink::orange, matrix::create_scale(1.5f, 1.5f));
+draw::fast_icon(dst, spoint16(120, 10), dot, ink::orange, rotation::rotate90);
+```
+
+`draw::icon()` takes any paint and transform. `draw::fast_icon()` takes one color, whole pixels, and [quarter turns](transforms.md#6.6).
+
+<a name="4.8"></a>
+
+## 4.8 Text and images
+
+These have pages of their own, but they're draws like the rest and take the same paints, transforms, caches and clips:
+
+```cpp
+const default_text_layout centered(text_justify::center);
+draw::text(dst, srect16(0, 0, 319, 99), text_info("Hello", face, 60), centered, color<rgb_pixel<16>>::white);
+
+file_stream file("photo.jpg");
+any_image picture;
+if (image::open(file, &picture) == gfx_result::success) {
+    draw::image(dst, spoint16(0, 100), picture, matrix::create_scale(0.4f, 0.4f));
 }
 ```
 
-<a name="5.2"></a>
+See [Fonts and text](fonts.md) and [Images](images.md).
 
-## 5.2 Bitmaps and draw sources
+<a name="4.9"></a>
 
-The `draw::bitmap<>()` function takes all or a portion of a draw source and draws it to the destination, optionally flipping it horizontally or vertically, resizing it, clipping it, and perhaps converting the pixel formats or even alpha blending it, all depending on the arguments, the format of the source type and the format of the destination type.
+## 4.9 Shadows
 
-That's quite a bit to keep track of, but you don't have to. The bottom line is GFX is written so you can *just draw* and it takes care of the complicated details like converting pixel formats, alpha blending, and choosing the most efficient way possible to transfer pixels.
+`draw::shadow()` draws the soft shadow of a shape. It's a draw of its own: put it down first, then the shape on top.
 
-All of this is handled by the aforementioned method:
-```cpp
-// draws a bitmap from the specified rectangle
-// within a source to a location within a destination
-// optionally resizing, flipping, drawing with a 
-// transparent color (maskless sprite), and/or an
-// optional clipping rectangle
-template<typename Destination,typename Source>
-static inline gfx_result bitmap(
-        // the destination to draw to
-        Destination& destination,
-        // the destination rectangle to draw into
-        const srect16& dest_rect,
-        // the source to consume pixels from
-        Source& source,
-        // the source rectangle to fetch from
-        const rect16& source_rect,
-        // the resizing/cropping type
-        bitmap_resize resize_type=bitmap_resize::crop,
-        // a color that will not be drawn, if specified
-        const typename Source::pixel_type* transparent_color=nullptr, 
-        // a rectangle to use that will clip the 
-        // draw within the destination
-        const srect16* clip=nullptr)
-```
-There is also an `_async` method for this, and unlike the other async methods this one is more generally useful. While it has the same signature, when the destination and source support it, an asynchronous transfer will be started and control will be immediately returned from the method. During this operation the pixel buffer for the draw source should not be written to or discarded. Attempts to write to the destination will block until the asynchronous operation completes. If you must write to it again use `draw::wait_all_async(destination)` to wait for the operation to complete first. This is a very useful way to increase framerates if your bitmaps are large enough to overcome the extra overhead of transferring asynchronously. Basically while you're transfering the existing bitmap, you can draw to a new bitmap, then transfer that one. While you're transfering from that one, you draw to the first one, and then you repeat the process.
-
-Here's an example of declaring a bitmap and a fixed buffer:
+![Shadows with different blurs, a spread, an inset one, and the shadow of a heart](images/shadows.png)
 
 ```cpp
-constexpr static const size16 bmp_size(16, 16);
-using bmp_type = bitmap<decltype(lcd)::pixel_type>;
-using bmp_color = color<typename bmp_type::pixel_type>;
-uint8_t bmp_buf[bmp_type::sizeof_buffer(bmp_size)];
-bmp_type bmp(bmp_size, bmp_buf);
-```
+const srect16 card(40, 40, 199, 139);
+const rgba_pixel<32> shade(0, 0, 0, 110);          // its alpha is how strong the shadow is
+const shadow_style soft({0, 4}, 16);               // moved down 4, with a blur of 16
 
-Now you can draw to it using `draw::xxxx(bmp,...)`
+draw::shadow(dst, card, shade, 12, soft);          // 12: the corners' radius
+draw::filled_rounded_rectangle(dst, card, color<rgb_pixel<16>>::white, 12);
 
-Finally, here's how you draw it to the center of the screen:
+// an inset one goes on after the shape
+draw::shadow(dst, card, shade, 12, soft.as_inset());
 
-```cpp
-draw::bitmap(lcd,bmp.bounds().center(lcd.bounds()),bmp,bmp.bounds());
-```
-
-<a name="5.3"></a>
-
-## 5.3 Text
-
-Text is drawn using one of the `draw::text<>()` overloads depending on which type of font is being used. This will draw text to a given area, wrapping as necessary, although word breaking is not performed.
-
-For `open_font` vector fonts use this overload:
-```cpp
-template<typename Destination,typename PixelType>
-static gfx_result text(
-    // the destination to draw to
-    Destination& destination,
-    // the destination text area
-    const srect16& dest_rect,
-    // an offset into the text area
-    spoint16 offset,
-    // the text
-    const char* text,
-    // the font
-    const open_font& font,
-    // the scale, from font.scale(height)
-    float scale,
-    // the forecolor
-    PixelType color,
-    // the backcolor, if used
-    PixelType backcolor=
-        // black
-        convert<rgb_pixel<3>,PixelType>(
-            rgb_pixel<3>(0,0,0)),
-    // indicates whether or not the 
-    // backcolor is used. if true, it 
-    // is not used.
-    bool transparent_background = true,
-    // make true to disable antialiasing
-    // which can be useful for certain
-    // displays such as those that do
-    // not have grayscale or otherwise
-    // have limited colors.
-    bool no_antialiasing = false,
-    // the tab width to scale
-    float scaled_tab_width=0,
-    // the encoding of the text
-    gfx_encoding encoding=gfx_encoding::utf8,
-    // an optional clipping rectangle
-    srect16* clip=nullptr,
-    // an optional font cache to speed up the draw
-    open_font_cache* cache = nullptr)
-```
-or
-```cpp
-template<typename Destination,typename PixelType>
-static gfx_result text(
-    // the destination to draw to
-    Destination& destination,
-    // the destination text area
-    const srect16& dest_rect,
-    // the text info struct
-    const open_text_info& info,
-    // the forecolor
-    PixelType color,
-    // the backcolor, if used
-    PixelType backcolor=
-        // black
-        convert<rgb_pixel<3>,PixelType>(
-            rgb_pixel<3>(0,0,0)),
-    // an optional clipping rectangle
-    srect16* clip=nullptr)
-```
-For `font` raster fonts use this overload:
-```cpp
-template<typename Destination,typename PixelType>
-static gfx_result text(
-    // the destination to draw to
-    Destination& destination,
-    // the destination text area
-    const srect16& dest_rect,
-    // the text
-    const char* text,
-    // the font
-    const font& font,
-    // the forecolor
-    PixelType color,
-    // the backcolor
-    PixelType backcolor=
-        // black
-        convert<rgb_pixel<3>,PixelType>(
-            rgb_pixel<3>(0,0,0)),
-    // indicates whether or not backcolor
-    // is used. If true it is not used.
-    // If false, draws are faster.
-    bool transparent_background = true,
-    // The tab width, in characters
-    unsigned int tab_width=4,
-    // the optional clipping
-    // rectangle
-    srect16* clip=nullptr)
-```
-or
-```cpp
-template<typename Destination,typename PixelType>
-static gfx_result text(
-    // the destination to draw to
-    Destination& destination,
-    // the destination text area
-    const srect16& dest_rect,
-    const text_info& info,
-    // the forecolor
-    PixelType color,
-    // the backcolor
-    PixelType backcolor=
-        // black
-        convert<rgb_pixel<3>,PixelType>(
-            rgb_pixel<3>(0,0,0)),
-    // the optional clipping
-    // rectangle
-    srect16* clip=nullptr)
-```
-There are also `_async` versions of these methods.
-
-Here's an example of using raster, which assumes you've included a font header:
-
-```cpp
-// the font header contains Bm437_ATI_9x16_FON
-const font &f = Bm437_ATI_9x16_FON;
-const char *text = "(C) 2022\r\nby HTCW";
-ssize16 text_size = f.measure_text((ssize16)lcd.dimensions(), text);
-srect16 text_rect =
-    srect16(spoint16((lcd.dimensions().width - text_size.width) / 2,
-                        (lcd.dimensions().height - text_size.height) / 2),
-            text_size);
-draw::text(lcd, text_rect, text, f, lcd_color::old_lace,
-                lcd_color::black, false);
-```
-
-Here's an example of using vector/TrueType:
-
-```cpp
-// The font header contains Maziro_ttf
-const open_font &f = Maziro_ttf;
-const char *text = "GFX";
-int height = min(lcd.dimensions().width, lcd.dimensions().height) / 2;
-const float scale = f.scale(height);
-srect16 text_rect =
-    srect16(spoint16::zero(),
-            f.measure_text(ssize16::max(), spoint16::zero(), text, scale));
-draw::text(lcd, 
-            text_rect.center((srect16)lcd.bounds()), 
-            spoint16::zero(), 
-            text, 
-            f,
-            scale, 
-            lcd_color::blue);
-```
-<a name="5.4"></a>
-
-## 5.4 Images
-
-As mentioned in [section 3](images.md), images are not draw sources because they are loaded incrementally and cannot provide random access access to their pixel data. Due to that, there is a `draw::image<>()` method for images that works in lieu of `draw::bitmap<>()`. Rather than take a draw source like `draw::bitmap<>()`, `draw::image<>()` takes a `stream` as its input pixel source. The stream must be in JPG or PNG format.
-```cpp
-template<typename Destination>
-static gfx_result image(
-    // the destination to draw to
-    Destination& destination, 
-    // the rectangle to draw to
-    // within destination
-    const srect16& dest_rect, 
-    // the source stream in 
-    // JPG format
-    stream* src_stream, 
-    // the source rect to draw from
-    // (can be bigger than the source)
-    const rect16& src_rect={0,0,65535,65535},
-    // the resize/crop mode. Only crop
-    // is supported currently
-    bitmap_resize resize_type=bitmap_resize::crop,
-    // the optional clipping
-    // rectangle
-    srect16* clip=nullptr)
-```
-There is also an `_async` version of this method. Unlike drawing a bitmap, this async method will be mostly synchronous, due to file stream limitations (no way to pipeline a file to an SPI bus over DMA) and the decompression process itself.
-
-See [section 3](images.md) for example code.
-
-<a name="5.5"></a>
-
-## 5.5 Sprites
-
-Sprites are useful for animating simple non-rectangular figures. In addition to a bitmap representing the actual figure, a sprite also has a monochrome mask indicating which pixels in the bitmap rectangle are actually a visible part of the figure and which parts are not drawn. By creating a mask in the shape of your figure you can animate it as though it was non-rectangular. Besides being able to be drawn, sprites also have a `bool hit_test(point16 location) const` method which can determine if the given location within the sprite is part of the mask or not. Once you create a sprite as in [section 2.5](draw_targets.md#2.5) you can draw it to the screen:
-```cpp
-static gfx_result sprite(
-    // the destination to draw to
-    Destination& destination, 
-    // the location within the
-    // destination to draw to
-    spoint16 location,
-    // the sprite to draw
-    const Sprite& sprite,
-    // an optional clipping
-    // rectangle
-    srect16* clip=nullptr)
-```
-There is also an `_async` version of this method, thought it is mostly synchronous since the shapes are irregular.
-
-<a name="5.6"></a>
-
-## 5.6 Icons
-
-Icons are images that can be drawn in any color. They are composed of a transparency map that indicates how opaque each pixel is. When you draw it, the color you indicate is used as the master color, drawn at a given transparency for each pixel. Typically these are `const_bitmap<alpha_pixel<8>>` in the case of an 8-bit transparency map.
-
-```cpp
-// draw my_icon at position 0,0 in green:
-draw::icon(lcd,spoint16(0,0),my_icon,color_t::green);
-```
-Note that in order to work properly the draw destination must support alpha blending or the icon must be drawn with a non-transparent background color.
-
-See the [Tools](tools.md) page for information on getting icons for your project.
-
-<a name="5.7"></a>
-
-## 5.7 Alpha blending
-
-Alpha blending occurs whenever a pixel with an alpha channel is drawn to a supporting draw target - that is a draw target which can act as both a draw source and a draw destination. To enable alpha blending, simply declare a pixel that carries an alpha channel and then use that to perform your drawing.
-
-```cpp
-// draw an alpha blended rectangle
-// to bmp:
-// declare a pixel w/ alpha channel:
-auto col = color<rgba_pixel<32>>::red;
-// set the alpha to half - 1.0 would be totally
-// opaque while 0.0 would be totally transparent
-col.template channelr<channel_name::A>(.5);
-// draw the rectangle
-draw::filled_rectangle(
-    bmp,
-    srect16(
-        spoint16(0,0),
-        ssize16(
-            bmp.dimensions().width,
-            bmp.dimensions().height/4)
-        ),
-        col);
-```
-
-<a name="5.7.1"></a>
-
-### 5.7.1 Performance considerations
-
-Alpha blending can take significant bus traffic and computation time and so it should be used with care. Drawing rectangles and individual pixels is fastest, assuming you have a little RAM to spare, but most alpha blending operations must draw pixel by pixel instead of pushing pixels in bulk which signficantly slows things down.
-
-<a name="5.7.2"></a>
-
-### 5.7.2 Draw target considerations
-
-A draw target that can alpha blend must be both a draw source and a draw destination or alpha blending will not occur and the alpha channel will be ignored. Some displays such as the SSD1351 over SPI cannot alpha blend at all. In those cases, you must first blend to a bitmap, then draw the blended bitmap to the screen.
-
-<a name="5.8"></a>
-
-## 5.8 Suspend and resume
-
-Double buffering for supported displays is facilitated through `draw::suspend<>()` and `draw::resume<>()`. Once suspend is called, subsequent drawing operations will not show up on the draw destination until resume is called on that destination. Repeated calls to `suspend<>()` must be balanced with the same number of repeated calls to `resume<>()` so that the calls can be nested. GFX automatically suspends during intrinsic drawing operations so that a line for example will be drawn all at once. However, you can use these calls to extend the suspension across several drawing operations:
-
-```cpp
-// suspend the destination
-template<typename Destination>
-static gfx_result suspend(
-    Destination& destination)
-
-// resume the destination, optionally
-// forcing a resume despite how many
-// suspensions were called
-template<typename Destination>
-static gfx_result resume(
-    Destination& destination, 
-    bool force=false)
-```
-This is necessary in particular for using e-paper displays due to their slow refresh rates. The idea is to suspend, draw an entire screen, and then resume:
-
-```cpp
-draw::suspend(epaper);
-// draw a checkerboard tile pattern
-draw::filled_rectangle(epaper, epaper.bounds(), ep_color::black);
-for (int y = 0; y < epaper.dimensions().height; y += 16) {
-    for (int x = 0; x < epaper.dimensions().width; x += 16) {
-        if (0 != ((x + y) % 32)) {
-            draw::filled_rectangle(epaper,
-                                    srect16(spoint16(x, y), ssize16(16, 16)),
-                                    ep_color::white);
-        }
-    }
+// what to redraw when it changes
+srect16 dirty;
+if (shadow_dirty_rect(card, soft, &dirty)) {
+    // ...
 }
-draw::resume(epaper);
 ```
 
-<a name="5.9"></a>
+The numbers mean what they do in CSS's `box-shadow`: offset, blur and spread. `shadow_style::like_lvgl()` takes LVGL's instead.
 
-## 5.9 Batching
+It takes any shape: a rectangle, a rounded one, or an [edge source](edges.md) such as `ellipse_edges`, a geometry or text. Rectangles and ellipses are the fast ones, and the only ones that take a spread. For a translucent shape, set the style's `edge` to `shadow_edge::cutout`, so that the shadow stops where the shape starts.
 
-Batching can dramatically speed up complicated draw operations by avoiding sending redundant coordinate data to a device, or - memory permitting, by using a temporary memory buffer to hold the batched draws, and sending it to the target all at once.
+<a name="4.10"></a>
 
-It should be noted that you cannot alpha blend with batch operations.
+## 4.10 Dithering
+
+When a destination has few colors, `dither()` mixes the ones it has to suggest the ones it hasn't. Wrap it around any paint, or a source for `copy()`, or an [image](images.md):
+
+![A photo in EGA's colors and in black and white: nearest color, ordered dithering, and Floyd-Steinberg](images/dithering.png)
 
 ```cpp
-// retrieves a batch writer that can be used to write a batch operation to the display
-template<typename Destination>
-static inline batch_writer<Destination> batch(Destination& destination, 
-                                                const srect16& bounds)
+static static_bitmap<gsc_pixel<1>, 200, 100> panel;
+static const gradient_stop<gsc_pixel<8>> fade[] = {{0, gsc_pixel<8>(0)}, {1, gsc_pixel<8>(255)}};
+
+draw::filled_rectangle(panel, srect16(0, 0, 199, 49), dither(linear_gradient(point16(0, 0), point16(200, 0), fade)));
+draw::copy(panel, spoint16(0, 50), dither(photo));
+draw::copy(panel, spoint16(100, 50), dither<dither_mode::floyd_steinberg>(photo), cache);
 ```
-You use it by specifying calling `batch<>()` to get a writer, and then calling `write<>()` on that writer until you are done. The pixels will be written out top to bottom, left to right until the entire rectangle is filled. The batch is committed either when the writer goes out of scope or `commit()` is called on the writer. If you do any other operations that write to the destination outside of the batch operation itself, the results are undefined:
 
-```cpp
-hsv_pixel<24> px(true,.5,1,1);
+| | |
+| --- | --- |
+| `dither_mode::bayer` | An ordered pattern, and the default. The pattern is fixed to the destination, so parts redrawn on their own always match. The one for user interfaces. |
+| `dither_mode::floyd_steinberg` | Error diffusion: more detail, for a picture drawn in one go. Draw it in pieces and the seams show. It needs memory for a row, from a cache or the heap. |
 
-// use batching here
-auto ba = draw::batch(lcd,lcd.bounds());
+For small text on a 1-bit panel, `dither(paint, dither_edges::threshold)` keeps edges crisp. Where the destination already has 8 bits to a channel, `dither()` does nothing and costs nothing.
 
-// draw a gradient
-for(int y = 0;y<lcd.dimensions().height;++y) {
-  px.template channelr<channel_name::S>(((double)y)/lcd.bounds().y2);
-  for(int x = 0;x<lcd.dimensions().width;++x) {
-    px.template channelr<channel_name::V>(((double)x)/lcd.bounds().x2);
-    ba.write(px);
-  }
-}
-ba.commit();
-```
-[→ Positioning](positioning.md)
+[→ Fast drawing](fast_drawing.md)
 
-[← Fonts](fonts.md)
-
+[← Positioning](positioning.md)

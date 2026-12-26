@@ -134,6 +134,23 @@ draw::fast_image(dst, spoint16(0, 0), sprite, 3);
 
 **PNG** files of every color type and depth are read, with transparency. A draw takes about 4 KB, two rows, and up to 32 KB for the compression's window. Files saved with a smaller window take less. An interlaced PNG can't be decoded from the top down, so the part being drawn is held whole: save without interlacing.
 
+**On an AVR** the tables are smaller, and the PNG window is what decides whether a picture fits. Most programs save with a 32 KB window. `tools/png_window.py` re-saves a file with a smaller one. The pixels stay the same, and it needs only Python 3:
+
+```
+python3 tools/png_window.py icon.png                    # a 1 KB window, as icon_1k.png
+python3 tools/png_window.py --window 4096 -o out *.png  # 4 KB, into a folder
+```
+
+Decoding 160x110 pictures on an ATmega2560 (in simavr) took this much, apart from what resizing and drawing add:
+
+| File | Allocated | Stack |
+|---|---|---|
+| PNG, RGB, 1 KB window | 3540 bytes | about 450 bytes |
+| JPEG, 4:4:4 | 3404 bytes | about 400 bytes |
+| JPEG, 4:2:0 | 4556 bytes | about 400 bytes |
+
+A PNG also takes two more bytes for each byte in a row, so a wider one needs more. A JPEG's width doesn't matter. A PNG with little in it needs no re-saving: its window is never much bigger than its unpacked rows. When there isn't enough memory the draw returns `out_of_memory`.
+
 The memory comes from an [allocator](memory.md#11.1) and goes back when the draw ends. The decoder takes one for the decoding, and the image one for the resizing:
 
 ```cpp

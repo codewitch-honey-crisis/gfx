@@ -1,0 +1,1 @@
+- a stats_allocator() wrapper around the default heap allocator so you can checks on your overall program use easily

@@ -103,6 +103,28 @@ struct text_glyph final {
 /// @brief Receives a layout's glyphs, in order. Anything but success stops the layout, which returns it.
 using text_glyph_callback = gfx_result (*)(const text_glyph& glyph, void* state);
 
+/// @brief A line that a layout has broken text into: what text_layout::lines() finds. Positions are bytes from the start of the text.
+struct text_line final {
+    /// @brief Which line it is, from 0.
+    size_t index;
+    /// @brief Where it starts.
+    size_t start;
+    /// @brief The end of what's written on it. The spaces or the newline that it was broken at come after this.
+    size_t end;
+    /// @brief Where the next line starts, or the end of the text.
+    size_t next;
+    /// @brief How far along the rectangle it begins, in pixels: more than 0 if it's centered or right justified.
+    fixed24_8 left;
+    /// @brief Its width in pixels, without any spaces at its end.
+    fixed24_8 width;
+    /// @brief True if there's another line after it.
+    bool more;
+    /// @brief True if it was broken in the middle of a word.
+    bool split;
+};
+/// @brief Receives a layout's lines, in order. Anything but success stops the layout, which returns it.
+using text_line_callback = gfx_result (*)(const text_line& line, void* state);
+
 /// @brief Decides where text goes. Derive from it for a layout of your own:
 /// every draw takes any text_layout.
 class text_layout {
@@ -137,6 +159,43 @@ class text_layout {
     /// @param out_font_size receives the font size the text would be drawn at, in pixels, if not null: the size that text_info asks for, or the one the layout chose when it asks for 0 (the largest that fits). It's not how much room the text takes: that's out_area
     /// @return the result; canceled if there's nothing to write
     virtual gfx_result measure(const text_info& info, const srect16& bounds, srect16* out_area, fixed24_8* out_font_size = nullptr) const = 0;
+
+    /// @brief Finds the lines that text is broken into, from the top. It's for editing text, and for whatever else has to know what's
+    /// where. No text at all is one empty line. How many lines fit in the rectangle doesn't matter, so its height isn't used (but
+    /// for a font size of 0).
+    ///
+    /// Each line is laid out from its own start, whatever was before it, so a long text can be taken up again from any line's start.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param callback receives each line
+    /// @param state passed to callback
+    /// @return the result; not_supported from a layout that can't say, as one of an app's own can't unless it overrides this
+    virtual gfx_result lines(const text_info& info, const srect16& bounds, text_line_callback callback, void* state) const {
+        (void)info, (void)bounds, (void)callback, (void)state;
+        return gfx_result::not_supported;
+    }
+    /// @brief How far along its line a position in the text is: where a caret goes.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param line the line, from lines()
+    /// @param position the position in bytes, from line.start to line.next. It has to be where a character starts, or the end
+    /// @param out_offset receives the distance in pixels from the start of the rectangle, inside the margins, the way that the text reads
+    /// @return the result; not_supported from a layout that can't say
+    virtual gfx_result offset_at(const text_info& info, const srect16& bounds, const text_line& line, size_t position, fixed24_8* out_offset) const {
+        (void)info, (void)bounds, (void)line, (void)position, (void)out_offset;
+        return gfx_result::not_supported;
+    }
+    /// @brief The place between two characters of a line that's nearest to a point: where a touch puts a caret.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param line the line, from lines()
+    /// @param offset how far along the line the point is, as offset_at() gives it
+    /// @param out_position receives the position in bytes, from line.start to line.end
+    /// @return the result; not_supported from a layout that can't say
+    virtual gfx_result position_at(const text_info& info, const srect16& bounds, const text_line& line, fixed24_8 offset, size_t* out_position) const {
+        (void)info, (void)bounds, (void)line, (void)offset, (void)out_position;
+        return gfx_result::not_supported;
+    }
 };
 
 /// @brief Remembers what a font said about glyphs, so a layout that goes over
@@ -206,6 +265,8 @@ class default_text_layout final : public text_layout {
     gfx_result extent(const frame& f, int32_t* out_width, uint32_t* out_lines, bool* out_split) const;
     gfx_result prepare(frame* f) const;
     gfx_result place(const text_info& info, const srect16& bounds, const srect16* visible, text_glyph_callback callback, void* state) const;
+    template <typename Visit>
+    gfx_result walk(const frame& f, const text_line& on, size_t end, int32_t* out_x, const Visit& visit) const;
 
    public:
     /// @brief Where the text sits.
@@ -253,6 +314,34 @@ class default_text_layout final : public text_layout {
     /// @param out_font_size receives the font size the text would be drawn at, in pixels, if not null: the size that text_info asks for, or the one the layout chose when it asks for 0 (the largest that fits). It's not how much room the text takes: that's out_area
     /// @return the result; canceled if there's nothing to write
     gfx_result measure(const text_info& info, const srect16& bounds, srect16* out_area, fixed24_8* out_font_size = nullptr) const override;
+
+    /// @brief Finds the lines that text is broken into, from the top. It's for editing text, and for whatever else has to know what's
+    /// where. No text at all is one empty line. How many lines fit in the rectangle doesn't matter, so its height isn't used (but
+    /// for a font size of 0).
+    ///
+    /// Each line is laid out from its own start, whatever was before it, so a long text can be taken up again from any line's start.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param callback receives each line
+    /// @param state passed to callback
+    /// @return the result
+    gfx_result lines(const text_info& info, const srect16& bounds, text_line_callback callback, void* state) const override;
+    /// @brief How far along its line a position in the text is: where a caret goes.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param line the line, from lines()
+    /// @param position the position in bytes, from line.start to line.next. It has to be where a character starts, or the end
+    /// @param out_offset receives the distance in pixels from the start of the rectangle, inside the margins, the way that the text reads
+    /// @return the result
+    gfx_result offset_at(const text_info& info, const srect16& bounds, const text_line& line, size_t position, fixed24_8* out_offset) const override;
+    /// @brief The place between two characters of a line that's nearest to a point: where a touch puts a caret.
+    /// @param info the text (with a font)
+    /// @param bounds the rectangle to write in
+    /// @param line the line, from lines()
+    /// @param offset how far along the line the point is, as offset_at() gives it
+    /// @param out_position receives the position in bytes, from line.start to line.end
+    /// @return the result
+    gfx_result position_at(const text_info& info, const srect16& bounds, const text_line& line, fixed24_8 offset, size_t* out_position) const override;
 };
 }  // namespace gfx
 #endif  // GFX_TEXT_HPP

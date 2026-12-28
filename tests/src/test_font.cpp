@@ -581,6 +581,72 @@ TEST(text_layout_lines) {
     CHECK(l.layout(text_info(), r, &placed::add, &g_placed) == gfx_result::invalid_argument);
 }
 
+TEST(text_layout_editing) {
+    // lines(), offset_at() and position_at() say where layout() puts things
+    make_fon(0);
+    const_buffer_stream s(g_fon.data, g_fon.size);
+    win_font_decoder d(s);
+    CHECK(d.initialize() == gfx_result::success);
+    raster_font f(d);
+    struct found final {
+        text_line lines[16];
+        int count;
+        static gfx_result add(const text_line& l, void* s) {
+            found& me = *static_cast<found*>(s);
+            if (me.count < 16) me.lines[me.count++] = l;
+            return gfx_result::success;
+        }
+    };
+    static const char* const texts[] = {"one two  three\r\nfour-five\n\nsix", "abcdefghijklmnopqrstuvwxyz", "a\tb  \n", "trailing   ", "\n\n"};
+    const srect16 r(10, 20, 10 + 59, 20 + 499);
+    for (const char* text : texts) {
+        for (int wrap = 0; wrap < 3; ++wrap) {
+            for (int justify = 0; justify < 3; ++justify) {
+                default_text_layout l(static_cast<text_justify>(justify), static_cast<text_wrap>(wrap));
+                const text_info t(text, f, 8);
+                found all{};
+                CHECK(l.lines(t, r, &found::add, &all) == gfx_result::success);
+                CHECK(all.count > 0 && all.lines[0].start == 0 && all.lines[all.count - 1].next == strlen(text) && !all.lines[all.count - 1].more);
+                for (int i = 0; i < all.count; ++i) {
+                    const text_line& n = all.lines[i];
+                    CHECK(n.index == size_t(i) && n.start <= n.end && n.end <= n.next && (i == 0 || n.start == all.lines[i - 1].next));
+                    // each is laid out from its start as it is with what's before it
+                    found one{};
+                    CHECK(l.lines(text_info(text + n.start, strlen(text) - n.start, f, 8), r, &found::add, &one) == gfx_result::success);
+                    CHECK(one.lines[0].end + n.start == n.end && one.lines[0].next + n.start == n.next && one.lines[0].width == n.width);
+                }
+                place(l, t, r);
+                CHECK(g_placed.count > 0 || text[0] == '\n');
+                for (int i = 0; i < g_placed.count; ++i) {
+                    const text_glyph& g = g_placed.glyphs[i];
+                    int k = 0;
+                    while (g.position >= all.lines[k].next) ++k;
+                    fixed24_8 x;
+                    CHECK(l.offset_at(t, r, all.lines[k], g.position, &x) == gfx_result::success);
+                    CHECK_EQ(int(g.location.x), 10 + ((x.raw + 128) >> 8) + g.glyph.offset.x);
+                    // a touch in either half of it
+                    size_t at = 0;
+                    CHECK(l.position_at(t, r, all.lines[k], x, &at) == gfx_result::success && at == g.position);
+                    CHECK(l.position_at(t, r, all.lines[k], x + g.glyph.advance - fixed24_8(1), &at) == gfx_result::success && at == g.position + 1);
+                }
+                size_t at = 0;
+                CHECK(l.position_at(t, r, all.lines[0], fixed24_8(5000), &at) == gfx_result::success && at == all.lines[0].end);
+                CHECK(l.position_at(t, r, all.lines[0], fixed24_8(-5000), &at) == gfx_result::success && at == 0);
+            }
+        }
+    }
+    // no text is one empty line, and a layout of an app's own needn't know
+    const default_text_layout l;
+    found none{};
+    CHECK(l.lines(text_info("", f, 8), r, &found::add, &none) == gfx_result::success && none.count == 1 && none.lines[0].next == 0 && !none.lines[0].more);
+    CHECK(l.lines(text_info(), r, &found::add, &none) == gfx_result::invalid_argument);
+    struct own final : text_layout {
+        gfx_result layout(const text_info&, const srect16&, text_glyph_callback, void*) const override { return gfx_result::success; }
+        gfx_result measure(const text_info&, const srect16&, srect16*, fixed24_8*) const override { return gfx_result::success; }
+    } mine;
+    CHECK(mine.lines(text_info("a", f, 8), r, &found::add, &none) == gfx_result::not_supported);
+}
+
 TEST(font_real_files) {
     // every glyph of two real files, against a separate Python parser's hashes
     // (of each glyph's width, height, and for the .vlw advance, offset; then its rows)

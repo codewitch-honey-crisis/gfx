@@ -165,6 +165,26 @@ if (layout.measure(text_info("Fits", face), srect16(0, 0, 199, 99), &area, &size
 ```
 `area` is where the lines will be, in the coordinates of the rectangle you gave. `size` is what was chosen for a size of 0.
 
+**To edit text, or to find what's under a finger,** a layout can say where its lines are:
+
+| member | |
+| --- | --- |
+| `lines(info, bounds, callback, state)` | gives each line to a callback, as a `text_line`: where it starts and ends in the text, in bytes, and how wide it is |
+| `offset_at(info, bounds, line, position, &offset)` | how many pixels along a line a position is, for a caret |
+| `position_at(info, bounds, line, offset, &position)` | the other way: the position that's nearest to a point |
+
+```cpp
+const text_info info("Words wrap where they have to.", face, 24);
+const srect16 box(20, 20, 199, 139);
+const default_text_layout layout;
+layout.lines(info, box, [](const text_line& line, void*) {
+    printf("line %d is bytes %d to %d\n", int(line.index), int(line.start), int(line.end));
+    return gfx_result::success;
+}, nullptr);
+```
+
+Any line can be laid out by itself, from its `start`, so a long text needn't be gone over from the top each time. A layout of your own needn't have these: they return `not_supported` if it doesn't.
+
 For any other arrangement, derive from `text_layout`. A layout gives each glyph's place to a callback, and every text draw takes any layout. What GFX doesn't do is *shape* text: there are no ligatures, and scripts that join or reorder their letters won't come out right.
 
 <a name="10.6"></a>

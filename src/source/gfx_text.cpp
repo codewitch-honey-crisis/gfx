@@ -401,4 +401,77 @@ gfx_result default_text_layout::measure(const text_info& info, const srect16& bo
     if (out_font_size != nullptr) *out_font_size = f.font_size;
     return gfx_result::success;
 }
+gfx_result default_text_layout::lines(const text_info& info, const srect16& bounds, text_line_callback callback, void* state) const {
+    if (info.text_font == nullptr || info.encoding == nullptr || callback == nullptr) return gfx_result::invalid_argument;
+    frame f = make_frame(info, bounds);
+    gfx_result r = prepare(&f);
+    if (r != gfx_result::success) return r;
+    text_line out{};
+    line l{0, 0, 0, true, false};
+    for (; l.more; ++out.index) {
+        out.start = l.next;
+        r = next_line(f, l.next, &l);
+        if (r != gfx_result::success) return r;
+        out.end = l.end;
+        out.next = l.next;
+        out.left = fixed24_8::from_raw(justified(f.width - l.width, int(justify) % 3));
+        out.width = fixed24_8::from_raw(l.width);
+        out.more = l.more;
+        out.split = l.split;
+        r = callback(out, state);
+        if (r != gfx_result::success) return r;
+    }
+    return gfx_result::success;
+}
+// Goes along a line as place() does. visit(position, x, the width of the character there) says whether to go on, and out_x is where it stopped
+template <typename Visit>
+gfx_result default_text_layout::walk(const frame& f, const text_line& on, size_t end, int32_t* out_x, const Visit& visit) const {
+    const int32_t start = on.left.raw;
+    int32_t x = start;
+    if (end > f.size) end = f.size;
+    for (size_t at = on.start; at < end;) {
+        size_t n;
+        const int32_t cp = f.decode(at, &n);
+        if (n == 0 || is_newline(cp)) break;
+        int32_t to = x;
+        if (cp == '\t') {
+            to = start + ((x - start) / f.tab + 1) * f.tab;
+        } else if (cp >= 0x20) {
+            font_glyph g;
+            const gfx_result r = get(f, cp, f.next_of(at + n), &g);
+            if (r != gfx_result::success) return r;
+            to += g.advance.raw;
+        }
+        if (!visit(at, x, to - x)) break;
+        x = to;
+        at += n;
+    }
+    *out_x = x;
+    return gfx_result::success;
+}
+gfx_result default_text_layout::offset_at(const text_info& info, const srect16& bounds, const text_line& line, size_t position, fixed24_8* out_offset) const {
+    if (info.text_font == nullptr || info.encoding == nullptr || out_offset == nullptr) return gfx_result::invalid_argument;
+    frame f = make_frame(info, bounds);
+    gfx_result r = prepare(&f);
+    if (r != gfx_result::success) return r;
+    int32_t x = 0;
+    r = walk(f, line, position < line.next ? position : line.next, &x, [](size_t, int32_t, int32_t) { return true; });
+    *out_offset = fixed24_8::from_raw(x);
+    return r;
+}
+gfx_result default_text_layout::position_at(const text_info& info, const srect16& bounds, const text_line& line, fixed24_8 offset, size_t* out_position) const {
+    if (info.text_font == nullptr || info.encoding == nullptr || out_position == nullptr) return gfx_result::invalid_argument;
+    frame f = make_frame(info, bounds);
+    gfx_result r = prepare(&f);
+    if (r != gfx_result::success) return r;
+    int32_t x = 0;
+    size_t found = line.end;
+    r = walk(f, line, line.end, &x, [&](size_t at, int32_t left, int32_t width) {
+        if (offset.raw >= left + width / 2) return true;
+        found = at;
+        return false;
+    });
+    *out_position = found;
+    return r;
+}
 }  // namespace gfx

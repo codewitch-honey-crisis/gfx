@@ -64,7 +64,7 @@ Or without a copy of your own:
 include(FetchContent)
 FetchContent_Declare(htcw_gfx
     GIT_REPOSITORY https://github.com/codewitch-honey-crisis/gfx.git
-    GIT_TAG 3.0.0
+    GIT_TAG 3.1.1
     GIT_SHALLOW ON
 )
 FetchContent_MakeAvailable(htcw_gfx)
@@ -73,14 +73,14 @@ target_link_libraries(my_app PRIVATE htcw_gfx)
 
 **PlatformIO.** In `platformio.ini`:
 ```ini
-lib_deps = codewitch-honey-crisis/htcw_gfx@^3.0.0
+lib_deps = codewitch-honey-crisis/htcw_gfx@^3.1.1
 build_unflags = -std=gnu++11 -std=gnu++14
 build_flags = -std=gnu++17
 ```
 
 **ESP-IDF** (5.0 or better). From your project's folder:
 ```
-idf.py add-dependency "codewitch-honey-crisis/htcw_gfx^3.0.0"
+idf.py add-dependency "codewitch-honey-crisis/htcw_gfx^3.1.1"
 ```
 
 **Arduino.** Install `htcw_gfx` with the Library Manager, along with the dependencies it offers. Some boards need flags changed first, for C++17: see the [platform notes](platforms.md#15.1).

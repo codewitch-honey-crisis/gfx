@@ -423,6 +423,9 @@ GFX_NOINLINE gfx_result shadow_on_stack(const Source& source, shadow_job& job) {
 template <typename Destination, typename Source, typename Paint, typename Clip>
 gfx_result shadow_draw(Destination& destination, const Source& source, Paint paint, const shadow_style& style, draw_cache* cache, const Clip& clip) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
+    gfx_result status = source_status(source);
+    if (status == gfx_result::success) status = clip_status(clip);
+    if (status != gfx_result::success) return status;
     srect16 area;
     bool any;
     const gfx_result ar = shadow_area(source, style, &area, &any);

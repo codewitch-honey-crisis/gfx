@@ -70,6 +70,8 @@ draw::filled_rectangle(dst, dst.bounds(), ink::coral, clip_to(ring, fill_rule::e
 
 `clip_to()` takes a [fill rule](drawing.md#4.2), and after that a rectangle to clip to as well as the shape: `clip_to(shape, fill_rule::non_zero, dirty)`.
 
+If the shape couldn't be made, as with `text_edges` in a font that isn't initialized, nothing is drawn, and the draw returns the shape's `status()`. An `edge_list` can't say: check what its `flatten()` returned. A shape with nothing in it isn't an error.
+
 The shape is copied into the clip, but not what it points to. A path's points, a geometry and an `edge_list` have to outlive it.
 
 A clip shape is worked out again for every draw it's used in. That's little for an ellipse. For a long path or text that many draws share, [flatten it](edges.md#8.4) first. Or draw everything to a bitmap without the clip, and copy that through it once, which also avoids blending the edge many times over.

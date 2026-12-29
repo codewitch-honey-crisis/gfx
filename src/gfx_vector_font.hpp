@@ -249,7 +249,8 @@ class glyph_edges final {
 
 /// @brief The outlines of laid out text as one edge source: fill it, stroke it
 /// with stroke(), clip to it, move it through a matrix, or keep its lines
-/// with flatten_edges(). Nothing is held: glyphs stream from the font on every
+/// with flatten_edges(). Make it after the font's decoder is initialized: the text
+/// is measured here, once, so a global one stays empty. Nothing is held: glyphs stream from the font on every
 /// walk, only those in the band the rasterizer is on. Fill it non-zero. It needs a vector font (see status()). The text, its font and
 /// the layout must outlive it.
 ///

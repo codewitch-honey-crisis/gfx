@@ -1756,6 +1756,12 @@ class stroke_edges final {
         }
     }
     /// @endcond
+    /// @brief Whether what's stroked could be made, when it can say.
+    /// @return its status
+    template <typename C = Contours, typename = helpers::enable_if_t<helpers::has_source_status_v<C>>>
+    gfx_result status() const {
+        return m_c.status();
+    }
     /// @brief The pixels the stroke can touch; false when it draws nothing.
     /// @param out_bounds receives the result
     /// @return false when the stroke draws nothing

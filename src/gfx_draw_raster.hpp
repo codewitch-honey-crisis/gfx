@@ -2956,6 +2956,30 @@ struct is_shape_clip<shape_clip<S>> {
 namespace helpers {
 // ---- transforms ----
 
+// the root of x * x + y * y, never under it and at most a few parts in 16384 over
+inline uint32_t raster_hypot(uint32_t x, uint32_t y) {
+    // (15 bits of each, so the squares add up in 32)
+    int shift = 0;
+    for (uint32_t m = x | y; m > 32767u; m >>= 1) ++shift;
+    if (shift != 0) {
+        x = (x >> shift) + 1u;
+        y = (y >> shift) + 1u;
+    }
+    if (x == 0 || y == 0) return (x + y) << shift;
+    return (math::isqrt32(x * x + y * y) + 1u) << shift;
+}
+// How much a transform stretches the vector it stretches most, 16.16: 1 for any
+// rotation. bound is its max_scale(), which the answer is never over. A hair
+// over the exact value at most (see raster_hypot).
+inline uint32_t raster_max_stretch(int32_t a, int32_t b, int32_t c, int32_t d, uint32_t bound) {
+    // a scale, quarter turned or not: the bound is exact
+    if ((b == 0 && c == 0) || (a == 0 && d == 0)) return bound;
+    const auto mag = [](int32_t v) { return uint32_t(v < 0 ? -v : v); };
+    // (halved first, so nothing overflows)
+    a /= 2, b /= 2, c /= 2, d /= 2;
+    const uint32_t turn = raster_hypot(mag(a + d), mag(b - c)), skew = raster_hypot(mag(a - d), mag(b + c));
+    return skew >= bound || turn >= bound - skew ? bound : turn + skew;
+}
 // a matrix in the rasterizer's units: 16.16 linear terms and a 24.8
 // translation. Points map in 32-bit (fx16_mul splits the products).
 struct raster_xform final {
@@ -2973,6 +2997,8 @@ struct raster_xform final {
         const uint32_t sx = uint32_t(a < 0 ? -a : a) + uint32_t(b < 0 ? -b : b), sy = uint32_t(c < 0 ? -c : c) + uint32_t(d < 0 ? -d : d);
         return sx > sy ? sx : sy;
     }
+    // how much it stretches the vector it stretches most, 16.16: for cutting curves
+    uint32_t max_stretch() const { return raster_max_stretch(a, b, c, d, max_scale()); }
 
    private:
     // a 16.16 pixel value in 24.8, rounded
@@ -2994,6 +3020,12 @@ struct raster_xformr final {
     uint32_t max_scale() const {
         const float s1 = abs_(a) + abs_(b), s2 = abs_(c) + abs_(d), s = s1 > s2 ? s1 : s2;
         return s >= 32767.f ? 0x7FFFFFFFu : uint32_t(s * 65536.f + 0.5f);
+    }
+    uint32_t max_stretch() const {
+        const uint32_t bound = max_scale();
+        if (bound == 0x7FFFFFFFu) return bound;
+        const auto fx = [](float v) { return int32_t(v * 65536.f); };
+        return raster_max_stretch(fx(a), fx(b), fx(c), fx(d), bound);
     }
 
    private:
@@ -3025,6 +3057,37 @@ template <typename T>
 struct has_scale_steps<T, void_t<decltype(declval_helper<T&>().scale_steps(uint32_t(0)))>> {
     static constexpr bool value = true;
 };
+// true for an edge source with gfx_result status() const: one that can fail to
+// be made, as text_edges can. Draws return it, when it isn't success
+template <typename T, typename = void>
+struct has_source_status {
+    static constexpr bool value = false;
+};
+template <typename T>
+inline constexpr bool has_source_status_v = has_source_status<T>::value;
+template <typename T>
+struct has_source_status<T, enable_if_t<is_same_v<decltype(declval_helper<const T&>().status()), gfx_result>>> {
+    static constexpr bool value = true;
+};
+template <typename Source>
+GFX_FORCE_INLINE gfx_result source_status(const Source& source) {
+    if constexpr (has_source_status_v<Source>) {
+        return source.status();
+    } else {
+        (void)source;
+        return gfx_result::success;
+    }
+}
+// the status of a clip's shape. A rectangle, or no clip, can't fail
+template <typename Clip>
+GFX_FORCE_INLINE gfx_result clip_status(const Clip& clip) {
+    if constexpr (is_shape_clip_v<Clip>) {
+        return source_status(clip.shape);
+    } else {
+        (void)clip;
+        return gfx_result::success;
+    }
+}
 }  // namespace helpers
 
 /// @brief An edge source drawn through a transform: the inner source's edges, each
@@ -3053,7 +3116,13 @@ class transformed_edges final {
     /// @param src the source
     /// @param x the x coordinate
     transformed_edges(const Source& src, const Xform& x) : m_src(src), m_x(x) {
-        if constexpr (helpers::has_scale_steps_v<Source>) m_src.scale_steps(m_x.max_scale());
+        if constexpr (helpers::has_scale_steps_v<Source>) m_src.scale_steps(m_x.max_stretch());
+    }
+    /// @brief Whether the source could be made, when it can say.
+    /// @return the source's status
+    template <typename S = Source, typename = helpers::enable_if_t<helpers::has_source_status_v<S>>>
+    gfx_result status() const {
+        return m_src.status();
     }
     /// @brief The pixels the transformed bounds' corners span.
     /// @param out_bounds receives the result
@@ -3178,6 +3247,11 @@ template <typename Destination, typename Source, typename Paint, typename Transf
 gfx_result raster_draw(Destination& destination, const Source& source, Paint paint, fill_rule rule, const Transform& xform, draw_cache* cache, const Clip& clip) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
     static_assert(is_draw_clip_v<Clip>, "clip must be an srect16 or a clip shape from clip_to()");
+    // a shape that's empty because it failed isn't the same as one with nothing in it,
+    // and neither is a clip
+    gfx_result status = source_status(source);
+    if (status == gfx_result::success) status = clip_status(clip);
+    if (status != gfx_result::success) return status;
     if constexpr (is_same_v<Transform, identity_matrix>) {
         (void)xform;
         return raster_draw_plain(destination, source, paint, rule, cache, clip);
@@ -3207,7 +3281,7 @@ namespace draw {
 /// @param rule how overlapping and self-intersecting areas are decided
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
-/// @return the result of the draw
+/// @return the result of the draw, or the status() of the source or the clip's shape, if it has one and it isn't success
 template <typename Destination, typename Source, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const Source& source, Paint paint,
                                                                         fill_rule rule = fill_rule::non_zero,

@@ -62,7 +62,7 @@ void check_same(const Source& source, fill_rule rule = fill_rule::non_zero) {
     CHECK(same());
     // cut for that transform's stretch, the list alone is the same too
     clear(g_b);
-    CHECK(list.flatten(source, fixed16_16::from_raw(int32_t(helpers::make_raster_xform(m).max_scale()))) == gfx_result::success);
+    CHECK(list.flatten(source, fixed16_16::from_raw(int32_t(helpers::make_raster_xform(m).max_stretch()))) == gfx_result::success);
     CHECK(draw::rasterize(g_b, list, white, rule, m) == gfx_result::success);
     CHECK(same());
     CHECK(list.flatten(source) == gfx_result::success);
@@ -107,6 +107,50 @@ TEST(edges_replay_the_shape) {
     const int16_t dashes[] = {9, 5};
     check_same(stroke(g, stroke_style(5, line_cap::round, line_join::round)));
     check_same(stroke(g, stroke_style(5, line_cap::round, line_join::round).dashed(dashes)));
+}
+
+TEST(edges_max_stretch) {
+    const auto of = [](const matrix& m) { return int32_t(helpers::raster_xform(m).max_stretch()); };
+    const auto near1 = [](int32_t v, int32_t want) { return v >= want - want / 1024 && v <= want + want / 256; };
+    // scales are exact
+    CHECK_EQ(of(matrix::create_scale(2, 2)), 131072);
+    CHECK_EQ(of(matrix::create_scale(1, 3)), 196608);
+    CHECK_EQ(of(matrix(0, 2, -2, 0, 5, 5)), 131072);
+    // turning isn't stretching
+    for (int a = 0; a < 360; ++a) {
+        const matrix r = matrix::create_rotate(a);
+        CHECK(near1(of(r), 65536));
+        CHECK(near1(of(matrix::create_translate(3, 8) * matrix::create_rotate(a, {64, 32})), 65536));
+        CHECK(near1(of(matrix::create_scale(3, 3) * r), 196608));
+        CHECK(near1(of(matrix::create_scale(2, 1) * r), 131072));
+        CHECK(near1(of(r * matrix::create_scale(2, 1)), 131072));
+#ifndef GFX_NO_FLOATING_POINT
+        CHECK(near1(int32_t(helpers::raster_xformr(matrixr::create_rotate(a)).max_stretch()), 65536));
+#endif
+    }
+    // a shear of 1 stretches by the golden ratio
+    CHECK(near1(of(matrix(1, 0, 1, 1, 0, 0)), 106039));
+    // as big as they come
+    CHECK(helpers::raster_max_stretch(0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0xFFFFFFFEu) >= 0xFFFF0000u);
+    CHECK(helpers::raster_max_stretch(-0x7FFFFFFF, 1, 1, 0x7FFFFFFF, 0x80000000u) >= 0x7FFF0000u);
+}
+
+TEST(edges_kept_when_turned) {
+    int walks = 0;
+    const counted shape{ellipse_edges(srect16(30, 20, 95, 75)), &walks};
+    edge_list list(g_mem, sizeof(g_mem));
+    const auto f = flatten_edges(shape, list);
+    CHECK(f.kept());
+    walks = 0;
+    for (int a = 0; a < 360; ++a) {
+        clear(g_b);
+        CHECK(draw::rasterize(g_b, f, white, fill_rule::non_zero, matrix::create_rotate(a, {64, 48})) == gfx_result::success);
+        CHECK(!blank(g_b));
+    }
+    CHECK_EQ(walks, 0);
+    // enlarged, it's cut again
+    CHECK(draw::rasterize(g_b, f, white, fill_rule::non_zero, matrix::create_scale(1.1f, 1.1f)) == gfx_result::success);
+    CHECK(walks > 0);
 }
 
 TEST(edges_kept_once_and_streamed_when_too_big) {

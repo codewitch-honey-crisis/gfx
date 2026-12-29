@@ -232,7 +232,9 @@ draw::filled_rectangle(dst, srect16(0, 120, 319, 239), ink::sky_blue, clip_to(le
 
 Outlines are read from the font each time the shape is walked, so for something like this that's drawn repeatedly, [flatten it](edges.md#8.4). A paragraph of outlines in one shape can ask for a lot of memory at once; give the draw a [cache with a limit](memory.md#11.2) and it's done in bands.
 
-`text_edges` needs a vector font. With a raster font, `status()` says it isn't supported and nothing is drawn. `glyph_edges` is the same for a single glyph.
+**Make a `text_edges` after the decoder's `initialize()`.** It measures the text when it's made, so a global one, made before `setup()` or `main()`, never has anything in it. `status()` says so, and any draw or flattening of it returns the same: `invalid_state`.
+
+`text_edges` needs a vector font. With a raster font, `status()` and the draws say it isn't supported, and nothing is drawn. `glyph_edges` is the same for a single glyph.
 
 <a name="10.8"></a>
 

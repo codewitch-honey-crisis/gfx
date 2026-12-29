@@ -106,7 +106,7 @@ for (int16_t frame = 0; frame < 3; ++frame) {
 printf("kept: %s, %d bytes\n", track.kept() ? "yes" : "no", int(lines.size_bytes()));
 ```
 
-It can't fail in a way that matters. **If the lines don't fit, it goes back to the shape for them**, as if it had never been flattened. `kept()` tells you which happened. A line that carries on from the one before it takes 8 bytes, and any other takes 16.
+It can't fail in a way that matters. **If the lines don't fit, it goes back to the shape for them**, as if it had never been flattened. (A shape that couldn't be made, such as text in a font that isn't initialized, isn't kept, and drawing it returns its `status()`.) `kept()` tells you which happened. A line that carries on from the one before it takes 8 bytes, and any other takes 16.
 
 ### Flattening and scale
 

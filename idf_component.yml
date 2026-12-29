@@ -1,4 +1,4 @@
-version: "3.1.0"
+version: "3.1.1"
 description: "A cross platform graphics library for embedded"
 url: "https://github.com/codewitch-honey-crisis/gfx"
 dependencies:

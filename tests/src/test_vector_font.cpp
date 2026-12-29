@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../data/test_fonts.hpp"
+#include "../data/test_images.hpp"
 #include "bmp_out.hpp"
 #include "test_harness.hpp"
 
@@ -315,10 +316,115 @@ TEST(text_edges_uses) {
     CHECK(none.status() == gfx_result::not_supported && !none.bounds(&b));
     CHECK(text_edges(r, text_info(), l).status() == gfx_result::invalid_argument);
     clear(g_b);
-    CHECK(draw::rasterize(g_b, none, white) == gfx_result::success && total(g_b) == 0);
+    CHECK(draw::rasterize(g_b, none, white) == gfx_result::not_supported && total(g_b) == 0);
     // blank text has an outline with nothing in it
     const text_edges blank(r, text_info("   ", f.ttf, 20), l);
     CHECK(blank.status() == gfx_result::success && !blank.bounds(&b));
+    CHECK(draw::rasterize(g_b, blank, white) == gfx_result::success && total(g_b) == 0);
+}
+
+TEST(text_edges_before_the_font_is_ready) {
+    // as a global one is, made before main() can initialize the decoder
+    const_buffer_stream s(test_fonts::poppins_ttf, sizeof(test_fonts::poppins_ttf));
+    ttf_font_decoder d(s);
+    const vector_font face(d);
+    const srect16 r(5, 5, 194, 114);
+    const default_text_layout l;
+    const text_info t("early", face, 32);
+    const text_edges early(r, t, l);
+    CHECK(d.initialize() == gfx_result::success);
+    const matrix m = matrix::create_rotate(10);
+    clear(g_b);
+    // everything it goes through says why there's nothing
+    CHECK(early.status() == gfx_result::invalid_state);
+    CHECK(draw::rasterize(g_b, early, white) == gfx_result::invalid_state);
+    CHECK(draw::rasterize(g_b, early, white, fill_rule::non_zero, m) == gfx_result::invalid_state);
+    CHECK(draw::rasterize(g_b, transform(early, m), white) == gfx_result::invalid_state);
+    CHECK(draw::rasterize(g_b, stroke(early, stroke_style(2)), white) == gfx_result::invalid_state);
+    CHECK(draw::shadow(g_b, early, white, shadow_style({2, 2}, 4)) == gfx_result::invalid_state);
+    edge_list lines(default_allocator());
+    CHECK(lines.flatten(early) == gfx_result::invalid_state && lines.empty());
+    CHECK(lines.flatten(stroke(early, stroke_style(2))) == gfx_result::invalid_state);
+    const auto kept = flatten_edges(early, lines);
+    CHECK(!kept.kept() && draw::rasterize(g_b, kept, white) == gfx_result::invalid_state);
+    CHECK(total(g_b) == 0);
+    // made now, it's fine
+    const text_edges ready(r, t, l);
+    CHECK(draw::rasterize(g_b, flatten_edges(ready, lines), white) == gfx_result::success && total(g_b) > 0);
+}
+
+namespace {
+// every kind of draw that takes a clip shape, through one. Each should give want, and
+// draw something only if drawn is set
+template <typename Clip>
+void check_clip(const Clip& clip, const font& face, const image& photo, const image& picture, gfx_result want, bool drawn) {
+    static uint8_t map_mem[W * H];
+    bitmap<alpha_pixel<8>> map(size16(W, H), map_mem);
+    map.fill(map.bounds(), alpha_pixel<8>(uint8_t(255)));
+    static uint8_t photo_mem[W * H];
+    bitmap<gray> flat(size16(W, H), photo_mem);
+    flat.fill(flat.bounds(), white);
+    const srect16 all(0, 0, W - 1, H - 1);
+    const matrix m = matrix::create_rotate(3, spoint16(W / 2, H / 2));
+    const default_text_layout l;
+    const text_info t("MMMMMMMM MMMMMMMM", face, 60);
+    const auto check = [&](gfx_result r) {
+        CHECK_EQ(int(r), int(want));
+        CHECK_EQ(total(g_b) > 0, drawn);
+        clear(g_b);
+    };
+    clear(g_b);
+    check(draw::filled_rectangle(g_b, all, white, clip));
+    check(draw::filled_rectangle(g_b, all, white, m, clip));
+    check(draw::filled_ellipse(g_b, all, white, draw_cache_none, clip));
+    check(draw::line(g_b, srect16(0, 60, W - 1, 60), white, 60, line_cap::butt, clip));
+    check(draw::shadow(g_b, ellipse_edges(srect16(50, 40, 60, 60)), white, shadow_style({8, 0}, 20), clip));
+    check(draw::copy(g_b, spoint16(0, 0), flat, copy_mode::blend, clip));
+    check(draw::copy(g_b, spoint16(0, 0), flat, copy_mode::blend, m, resample_mode::automatic, clip));
+    check(draw::icon(g_b, spoint16(0, 0), map, white, false, clip));
+    check(draw::text(g_b, all, t, l, white, clip));
+    check(draw::image(g_b, spoint16(0, 0), photo, matrix::create_scale(4, 4), resample_mode::automatic, clip));
+    check(draw::image(g_b, spoint16(0, 0), picture, matrix::create_scale(.5f, .5f), resample_mode::automatic, clip));
+}
+}  // namespace
+
+TEST(clips_that_could_not_be_made) {
+    const_buffer_stream ps(test_images::photo_png, sizeof(test_images::photo_png)), vs(test_images::everything_tvg, sizeof(test_images::everything_tvg));
+    png_image_decoder pd(ps);
+    tvg_image_decoder vd(vs);
+    CHECK(pd.initialize() == gfx_result::success && vd.initialize() == gfx_result::success);
+    const raster_image photo(pd);
+    const vector_image picture(vd);
+
+    const_buffer_stream s(test_fonts::poppins_ttf, sizeof(test_fonts::poppins_ttf));
+    ttf_font_decoder d(s);
+    const vector_font face(d);
+    const srect16 r(5, 5, 194, 114);
+    const default_text_layout l;
+    const text_info t("clip", face, 90);
+    const text_edges early(r, t, l);
+    CHECK(d.initialize() == gfx_result::success);
+    const text_edges ready(r, t, l), blank(r, text_info("  ", face, 90), l);
+    const matrix m = matrix::create_rotate(5);
+    const gfx_result ok = gfx_result::success, bad = gfx_result::invalid_state;
+    edge_list lines(default_allocator());
+    // made too early: nothing is drawn, and it says so, whatever the shape goes through
+    check_clip(clip_to(early), face, photo, picture, bad, false);
+    check_clip(clip_to(early, fill_rule::non_zero, r), face, photo, picture, bad, false);
+    check_clip(clip_to(transform(early, m)), face, photo, picture, bad, false);
+    check_clip(clip_to(stroke(early, stroke_style(4))), face, photo, picture, bad, false);
+    check_clip(clip_to(flatten_edges(early, lines)), face, photo, picture, bad, false);
+    // one with nothing in it isn't an error
+    check_clip(clip_to(blank), face, photo, picture, ok, false);
+    // and one that's fine draws
+    check_clip(clip_to(ready), face, photo, picture, ok, true);
+    check_clip(clip_to(flatten_edges(ready, lines)), face, photo, picture, ok, true);
+    // if the shape and the clip both failed, it's the shape's
+    const text_edges none(r, text_info(), l);
+    CHECK(none.status() == gfx_result::invalid_argument);
+    CHECK(draw::rasterize(g_b, none, white, fill_rule::non_zero, clip_to(early)) == gfx_result::invalid_argument);
+    CHECK(draw::rasterize(g_b, ready, white, fill_rule::non_zero, clip_to(early)) == bad);
+    CHECK_EQ(total(g_b), 0L);
 }
 
 TEST(ttf_damaged_files) {

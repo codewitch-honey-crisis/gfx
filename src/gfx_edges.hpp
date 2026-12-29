@@ -155,7 +155,7 @@ class edge_list final {
     /// @brief Replaces the list with a shape's lines.
     /// @param source the edge source: a geometry, a stroke, a glyph, anything draw::rasterize() takes
     /// @param scale the most the shape will be enlarged when it's drawn (1: not at all), so curves are cut fine enough for it
-    /// @return out_of_memory if the lines don't fit (the list is then empty)
+    /// @return out_of_memory if the lines don't fit, or the source's status() if it has one and it isn't success (the list is then empty)
     template <typename Source>
     [[nodiscard]] gfx_result flatten(const Source& source, scalar scale = 1) {
         using view_type = helpers::source_view_t<Source>;
@@ -222,6 +222,8 @@ class edge_list final {
     template <typename Source>
     gfx_result collect(const Source& source) {
         clear();
+        const gfx_result status = helpers::source_status(source);
+        if (status != gfx_result::success) return status;
         srect16 b;
         if (!source.bounds(&b)) return gfx_result::success;  // nothing to draw
         collector c{*this, {}, 0, 0, false, false};
@@ -262,6 +264,12 @@ class flattened_edges final {
     /// @brief True if draws replay kept lines, false if they stream from the shape.
     /// @return true if draws replay kept lines
     bool kept() const { return m_kept; }
+    /// @brief Whether the shape could be made, when it can say.
+    /// @return the shape's status
+    template <typename S = Source, typename = helpers::enable_if_t<helpers::has_source_status_v<S>>>
+    gfx_result status() const {
+        return m_source.status();
+    }
     /// @brief The pixels the shape can touch.
     /// @param out_bounds receives the result
     /// @return false when there is nothing to draw
@@ -283,7 +291,8 @@ class flattened_edges final {
     /// @param scale how far the transform stretches the shape, 16.16 (65536: not at all)
     void scale_steps(uint32_t scale) {
         if constexpr (helpers::has_scale_steps_v<Source>) {
-            if (scale > m_scale) m_kept = false;
+            // (a rotation can come out a hair over 1: too little to see)
+            if (scale > m_scale && scale - m_scale > m_scale / 256u) m_kept = false;
             m_source.scale_steps(scale);
         } else {
             (void)scale;

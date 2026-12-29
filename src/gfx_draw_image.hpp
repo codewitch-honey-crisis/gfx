@@ -383,6 +383,8 @@ template <typename Destination, typename Wrap, typename Clip>
 GFX_NOINLINE gfx_result image_draw_shapes(Destination& destination, const image& img, const matrix& xform, uint8_t opacity, const Wrap& wrap, draw_cache* cache, const Clip& clip) {
     const size16 size = img.dimensions();
     if (size.width == 0) return gfx_result::invalid_state;
+    const gfx_result status = clip_status(clip);
+    if (status != gfx_result::success) return status;
     if (opacity == 0) return gfx_result::success;
     // (the errors it carries go down the picture once, and this goes over it for each shape)
     if (Wrap::in_order) return gfx_result::not_supported;
@@ -718,6 +720,8 @@ gfx_result image_draw(Destination& destination, const Location& location, const 
     }
     const size16 whole = source->dimensions();
     if (whole.width == 0) return gfx_result::invalid_state;
+    const gfx_result status = clip_status(clip);
+    if (status != gfx_result::success) return status;
     if (opacity == 0) return gfx_result::success;
     if constexpr (is_same_v<Transform, identity_matrix> && is_whole_point_v<Location> && is_rect_clip_v<Clip> && !Wrap::dithers) {
         // whole pixels, as they come

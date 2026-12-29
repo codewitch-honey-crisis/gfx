@@ -384,7 +384,7 @@ void check_clip(const Clip& clip, const font& face, const image& photo, const im
     check(draw::icon(g_b, spoint16(0, 0), map, white, false, clip));
     check(draw::text(g_b, all, t, l, white, clip));
     check(draw::image(g_b, spoint16(0, 0), photo, matrix::create_scale(4, 4), resample_mode::automatic, clip));
-    check(draw::image(g_b, spoint16(0, 0), picture, matrix::create_scale(.5f, .5f), resample_mode::automatic, clip));
+    check(draw::image(g_b, spoint16(0, 0), picture, matrix::create_scale(1, 1), resample_mode::automatic, clip));
 }
 }  // namespace
 

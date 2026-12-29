@@ -291,8 +291,8 @@ class flattened_edges final {
     /// @param scale how far the transform stretches the shape, 16.16 (65536: not at all)
     void scale_steps(uint32_t scale) {
         if constexpr (helpers::has_scale_steps_v<Source>) {
-            // (a rotation can come out a hair over 1: too little to see)
-            if (scale > m_scale && scale - m_scale > m_scale / 256u) m_kept = false;
+            // (a rotation can come out a hair over 1, see raster_hypot(): too little to see)
+            if (scale > m_scale && scale - m_scale > m_scale / 64u) m_kept = false;
             m_source.scale_steps(scale);
         } else {
             (void)scale;

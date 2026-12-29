@@ -91,6 +91,7 @@ foreach ($program in $programs) {
     $sources = @(Join-Path $here "$name.cpp")
     $flags = @('-std=gnu++17', '-mmcu=atmega1284', '-Os', '-Wall', '-Wextra', '-DGFX_NO_STL', '-DIO_NO_FS')
     if ($program.Sections) { $flags += '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections' }
+    if ($name -eq 'avr_test_paint') { $flags += '-mrelax' }  # (its flash is full without it)
     if ($name -eq 'avr_test') {
         # a big image, linked in from assembly
         $image = Join-Path $out 'img.bin'

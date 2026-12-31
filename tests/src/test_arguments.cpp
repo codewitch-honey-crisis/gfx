@@ -14,6 +14,14 @@ using namespace test_images;
 namespace {
 using px = rgb_pixel<16>;
 using ink = color<px>;
+// floats, or without them another type that holds fractions
+#ifndef GFX_NO_FLOATING_POINT
+using real_point = pointr;
+using real_rect = rectr;
+#else
+using real_point = pointfx;
+using real_rect = rectfx;
+#endif
 constexpr size16 k_size(96, 80);
 uint8_t g_want[96 * 80 * 2], g_got[96 * 80 * 2];
 bool g_drew;
@@ -44,7 +52,7 @@ void every_clip(const Draw& draw, bool shapes = true) {
     as_expected([&](auto& b) { return draw(b, r, k); });
     CHECK(same([&](auto& b) { return draw(b, r, (rect16)k); }));
     CHECK(same([&](auto& b) { return draw(b, r, (srect32)k); }));
-    CHECK(same([&](auto& b) { return draw(b, r, (rectr)k); }));
+    CHECK(same([&](auto& b) { return draw(b, r, (real_rect)k); }));
     CHECK(same([&](auto& b) { return draw(b, r, (rectfx)k); }));
     CHECK(same([&](auto& b) { return draw(b, r, coord_rect(k)); }));
 }
@@ -55,7 +63,7 @@ void every_rect(const Draw& draw) {
     CHECK(same([&](auto& b) { return draw(b, (rect16)r); }));
     CHECK(same([&](auto& b) { return draw(b, (srect32)r); }));
     CHECK(same([&](auto& b) { return draw(b, (rect32)r); }));
-    CHECK(same([&](auto& b) { return draw(b, (rectr)r); }));
+    CHECK(same([&](auto& b) { return draw(b, (real_rect)r); }));
     CHECK(same([&](auto& b) { return draw(b, (rectfx)r); }));
     CHECK(same([&](auto& b) { return draw(b, coord_rect(r)); }));
     every_clip(draw);
@@ -75,7 +83,7 @@ void every_tail(const Draw& draw) {
     CHECK(same([&](auto& b) { return draw(b, r, cache, (rect16)k); }));
     CHECK(same([&](auto& b) { return draw(b, r, cache, coord_rect(k)); }));
     CHECK(same([&](auto& b) { return draw(b, r, k, default_allocator()); }));
-    CHECK(same([&](auto& b) { return draw(b, r, (rectr)k, no_allocator()); }));
+    CHECK(same([&](auto& b) { return draw(b, r, (real_rect)k, no_allocator()); }));
     const auto shape = clip_to(ellipse_edges(srect16(20, 10, 90, 75)), fill_rule::non_zero, rect16(4, 3, 90, 75));
     as_expected([&](auto& b) { return draw(b, r, shape); });
     CHECK(same([&](auto& b) { return draw(b, r, cache, shape); }));
@@ -95,7 +103,7 @@ const matrix k_turn = matrix::create_rotate(10, scalar_point(40, 32));
 const spoint16 k_star[] = {{40, 8}, {60, 56}, {10, 26}, {70, 26}, {20, 56}};
 const point16 k_star_u[] = {{40, 8}, {60, 56}, {10, 26}, {70, 26}, {20, 56}};
 const spoint32 k_star_32[] = {{40, 8}, {60, 56}, {10, 26}, {70, 26}, {20, 56}};
-const pointr k_star_r[] = {{40, 8}, {60, 56}, {10, 26}, {70, 26}, {20, 56}};
+const real_point k_star_r[] = {(real_point)k_star[0], (real_point)k_star[1], (real_point)k_star[2], (real_point)k_star[3], (real_point)k_star[4]};
 template <typename Draw>
 void every_path(const Draw& draw) {
     as_expected([&](auto& b) { return draw(b, const_spath16(k_star)); });
@@ -118,7 +126,7 @@ TEST(arguments_fast_shapes) {
     every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_ellipse(b, r, ink::red, t...); });
     every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_filled_ellipse(b, r, ink::red, t...); });
     every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_arc(b, r, ink::red, 20, 300, t...); });
-    every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_filled_arc(b, r, ink::red, 20.2f, fixed16_16(300), t...); });
+    every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_filled_arc(b, r, ink::red, fixed16_16::from_raw(20 * 65536 + 13107), fixed16_16(300), t...); });
     every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_rounded_rectangle(b, r, ink::red, 9, t...); });
     every_rect([](auto& b, const auto& r, const auto&... t) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, size16(9, 7), t...); });
     every_clip([](auto& b, const auto&, const auto&... t) { return draw::fast_point(b, point16(20, 20), ink::red, t...); });
@@ -126,7 +134,9 @@ TEST(arguments_fast_shapes) {
 TEST(arguments_fast_radii) {
     const srect16 r(8, 6, 71, 59);
     as_expected([&](auto& b) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, 9); });
+#ifndef GFX_NO_FLOATING_POINT
     CHECK(same([&](auto& b) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, 9.0f); }));
+#endif
     CHECK(same([&](auto& b) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, ssize16(9, 9)); }));
     CHECK(same([&](auto& b) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, size16(9, 9)); }));
     CHECK(same([&](auto& b) { return draw::fast_filled_rounded_rectangle(b, r, ink::red, {9, 9}); }));
@@ -235,7 +245,7 @@ TEST(arguments_copy) {
     // the part of the source, in any type
     as_expected([&](auto& b) { return draw::copy(b, spoint16(9, 8), source, (rect16)part); });
     CHECK(same([&](auto& b) { return draw::copy(b, spoint16(9, 8), source, part); }));
-    CHECK(same([&](auto& b) { return draw::copy(b, spoint16(9, 8), source, (rectr)part); }));
+    CHECK(same([&](auto& b) { return draw::copy(b, spoint16(9, 8), source, (real_rect)part); }));
     CHECK(same([&](auto& b) { return draw::copy(b, spoint16(9, 8), source, coord_rect(part)); }));
     // and past its edges: what's there lands where it would have
     as_expected([&](auto& b) { return draw::copy(b, spoint16(9, 8), source); });
@@ -246,7 +256,7 @@ TEST(arguments_copy) {
     bitmap<rgba_pixel<32>> clear(size16(4, 4), a_bits), to1(size16(4, 4), one), to2(size16(4, 4), two);
     clear.fill(clear.bounds(), rgba_pixel<32>(10, 20, 30, 40));
     CHECK(draw::copy(to1, spoint16(0, 0), clear, copy_mode::replace) == gfx_result::success);
-    CHECK(draw::copy(to2, pointr(0, 0), clear, copy_mode::replace) == gfx_result::success);
+    CHECK(draw::copy(to2, (real_point)spoint16(0, 0), clear, copy_mode::replace) == gfx_result::success);
     CHECK(memcmp(one, two, sizeof(one)) == 0 && memcmp(one, a_bits, sizeof(one)) == 0);
 }
 TEST(arguments_icon) {
@@ -274,7 +284,7 @@ TEST(arguments_image) {
     all(photo);
     all(shield);
     all(dither(photo));
-    every_rect([&](auto& b, const auto& r, const auto&... t) { return draw::fast_image(b, corner(r), photo, 0.5f, rotation::none, t...); });
+    every_rect([&](auto& b, const auto& r, const auto&... t) { return draw::fast_image(b, corner(r), photo, fixed16_16::from_raw(32768), rotation::none, t...); });
 }
 template <typename Font>
 static void every_text(const Font& face) {
@@ -289,7 +299,7 @@ static void every_text(const Font& face) {
         const srect16 r(8, 6, 71, 59), k(4, 3, 60, 50);
         as_expected([&](auto& b) { return draw(b, r, k); });
         CHECK(same([&](auto& b) { return draw(b, r, cache, k); }));
-        CHECK(same([&](auto& b) { return draw(b, r, cache, (rectr)k); }));
+        CHECK(same([&](auto& b) { return draw(b, r, cache, (real_rect)k); }));
         CHECK(same([&](auto& b) { return draw(b, r, k, no_allocator()); }));
     };
     fast([&](auto& b, const auto& r, auto&&... t) { return draw::fast_text(b, r, info, ink::red, t...); });

@@ -184,62 +184,133 @@ gfx_result text_impl(Destination& destination, const srect16& bounds, const text
 }  // namespace helpers
 
 namespace draw {
+// text() and fast_text() take the same arguments in the same order, so one can be changed for
+// the other (fast_text() has no transform, as it draws whole pixels):
+//
+//   text(destination, bounds, info [, layout], paint [, xform [, interpolation]] [, glyphs],
+//        then clip and an allocator, or a cache and clip)
+
 /// @brief Writes text in one color at whole pixels: the fast way for user interfaces.
 /// Glyphs a cache holds go straight to the blenders. Text that doesn't fit its
 /// rectangle is clipped to it.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
-/// @param scratch where a vector font's glyphs get memory to be drawn in (no_allocator(): the stack)
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(
-    Destination& destination, const srect16& bounds, const text_info& info, const text_layout& layout, PixelType color, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::fast_text_impl(destination, bounds, info, layout, color, nullptr, helpers::draw_scratch(scratch), helpers::clip_rect(clip));
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, PixelType color, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::fast_text_impl(destination, bounds, info, layout, color, nullptr, helpers::draw_scratch(scratch), helpers::clip_rect(helpers::clip_arg(clip)));
+}
+/// @brief fast_text() with a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
+/// @param info the text, its font and size
+/// @param layout how it is laid out
+/// @param color the color, in any pixel type
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle
+/// @return the result of the draw
+template <typename Destination, typename PixelType, typename Clip = no_clip>
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, PixelType color, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::fast_text_impl(destination, bounds, info, layout, color, nullptr, &cache, helpers::clip_rect(helpers::clip_arg(clip)));
 }
 /// @brief fast_text() with a glyph cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param color the color, in any pixel type
 /// @param glyphs keeps rendered glyphs from one draw to the next
 /// @param clip an optional clipping rectangle
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(
-    Destination& destination, const srect16& bounds, const text_info& info, const text_layout& layout, PixelType color, font_glyph_cache& glyphs, const Clip& clip = Clip()) {
-    return helpers::fast_text_impl(destination, bounds, info, layout, color, &glyphs, nullptr, helpers::clip_rect(clip));
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, PixelType color, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::fast_text_impl(destination, bounds, info, layout, color, &glyphs, helpers::draw_scratch(scratch), helpers::clip_rect(helpers::clip_arg(clip)));
 }
-/// @brief fast_text() laid out as default_text_layout does: from the top left, wrapping
-/// between words.
+/// @brief fast_text() with a glyph cache and a draw cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
+/// @param info the text, its font and size
+/// @param layout how it is laid out
+/// @param color the color, in any pixel type
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle
+/// @return the result of the draw
+template <typename Destination, typename PixelType, typename Clip = no_clip>
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, PixelType color, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::fast_text_impl(destination, bounds, info, layout, color, &glyphs, &cache, helpers::clip_rect(helpers::clip_arg(clip)));
+}
+/// @brief fast_text() laid out as default_text_layout does: from the top left, wrapping between words.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
 /// @param info the text, its font and size
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
-/// @param scratch where a vector font's glyphs get memory to be drawn in (no_allocator(): the stack)
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(
-    Destination& destination, const srect16& bounds, const text_info& info, PixelType color, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, nullptr, helpers::draw_scratch(scratch), helpers::clip_rect(clip));
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    PixelType color, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, nullptr, helpers::draw_scratch(scratch), helpers::clip_rect(helpers::clip_arg(clip)));
 }
-/// @brief fast_text() laid out as default_text_layout does, with a glyph cache.
+/// @brief fast_text() laid out as default_text_layout does: from the top left, wrapping between words, with a draw cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
+/// @param info the text, its font and size
+/// @param color the color, in any pixel type
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle
+/// @return the result of the draw
+template <typename Destination, typename PixelType, typename Clip = no_clip>
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    PixelType color, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, nullptr, &cache, helpers::clip_rect(helpers::clip_arg(clip)));
+}
+/// @brief fast_text() laid out as default_text_layout does: from the top left, wrapping between words, with a glyph cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
 /// @param info the text, its font and size
 /// @param color the color, in any pixel type
 /// @param glyphs keeps rendered glyphs from one draw to the next
 /// @param clip an optional clipping rectangle
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(
-    Destination& destination, const srect16& bounds, const text_info& info, PixelType color, font_glyph_cache& glyphs, const Clip& clip = Clip()) {
-    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, &glyphs, nullptr, helpers::clip_rect(clip));
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    PixelType color, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, &glyphs, helpers::draw_scratch(scratch), helpers::clip_rect(helpers::clip_arg(clip)));
+}
+/// @brief fast_text() laid out as default_text_layout does: from the top left, wrapping between words, with a glyph cache and a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one
+/// @param info the text, its font and size
+/// @param color the color, in any pixel type
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle
+/// @return the result of the draw
+template <typename Destination, typename PixelType, typename Clip = no_clip>
+helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    PixelType color, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::fast_text_impl(destination, bounds, info, default_text_layout(), color, &glyphs, &cache, helpers::clip_rect(helpers::clip_arg(clip)));
 }
 /// @brief Writes text in any paint, anti-aliased. The paint lies across the whole text
 /// in the bounds' coordinates, so a gradient or texture runs from one glyph to
@@ -249,7 +320,8 @@ helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, h
 /// lines that don't fit. (fast_text() cuts them off.) To cut them off here too, pass the
 /// rectangle as the clip. Like every draw, it never leaves the destination.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
@@ -257,13 +329,14 @@ helpers::enable_if_t<is_pixel_v<PixelType> && helpers::fast_clip_check_v<Clip, h
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, nullptr, helpers::draw_scratch(scratch), clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, nullptr, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief text() with a draw cache: scratch memory, so a vector font's outlines are read once.
+/// @brief text() with a draw cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
@@ -271,13 +344,30 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, nullptr, &cache, clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, nullptr, &cache, helpers::clip_arg(clip));
+}
+/// @brief text() with a glyph cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param layout how it is laid out
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, const Paint& paint, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, &glyphs, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief text() with a glyph cache and a draw cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
@@ -286,58 +376,203 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, &glyphs, &cache, clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, identity_matrix(), resample_mode::automatic, &glyphs, &cache, helpers::clip_arg(clip));
 }
-/// @brief text() through a transform, which moves the text and its paint (not the clip).
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, identity_matrix(), resample_mode::automatic, nullptr, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, with a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, identity_matrix(), resample_mode::automatic, nullptr, &cache, helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, with a glyph cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, identity_matrix(), resample_mode::automatic, &glyphs, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, with a glyph cache and a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, identity_matrix(), resample_mode::automatic, &glyphs, &cache, helpers::clip_arg(clip));
+}
+/// @brief text() through a transform.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how glyphs are resampled under xform
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, nullptr, helpers::draw_scratch(scratch), clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, nullptr, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief text() through a transform with a draw cache: scratch memory, so a vector font's outlines are read once.
+/// @brief text() through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
 /// @param interpolation how a raster font's glyphs are resampled under xform
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, nullptr, &cache, clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, nullptr, &cache, helpers::clip_arg(clip));
 }
-/// @brief text() through a transform with a glyph cache and a draw cache.
+/// @brief text() through a transform, with a glyph cache.
 /// @param destination the draw destination
-/// @param bounds the rectangle to write in
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
 /// @param info the text, its font and size
 /// @param layout how it is laid out
 /// @param paint a color in any pixel type, or a paint; it lies across the whole text
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how glyphs are resampled under xform
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const text_layout& layout, const Paint& paint, const Transform& xform, resample_mode interpolation, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, &glyphs, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief text() through a transform, with a glyph cache and a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param layout how it is laid out
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
 /// @param glyphs keeps rendered glyphs from one draw to the next
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const srect16& bounds, const text_info& info,
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
     const text_layout& layout, const Paint& paint, const Transform& xform, resample_mode interpolation, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, &glyphs, &cache, clip);
+    return helpers::text_impl(destination, bounds, info, layout, paint, xform, interpolation, &glyphs, &cache, helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, through a transform.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, xform, interpolation, nullptr, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, through a transform, with a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, xform, interpolation, nullptr, &cache, helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, through a transform, with a glyph cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, const Transform& xform, resample_mode interpolation, font_glyph_cache& glyphs, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, xform, interpolation, &glyphs, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief text() laid out as default_text_layout does: from the top left, wrapping between words, through a transform, with a glyph cache and a draw cache.
+/// @param destination the draw destination
+/// @param bounds the rectangle to write in, in any coordinate type. Text is laid out in whole pixels, so a fraction goes to
+///   the nearest one (to move text by less, pass a matrix)
+/// @param info the text, its font and size
+/// @param paint a color in any pixel type, or a paint; it lies across the whole text
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the text and its paint, and not the clip
+/// @param interpolation how a raster font's glyphs are resampled under xform
+/// @param glyphs keeps rendered glyphs from one draw to the next
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> text(Destination& destination, const pixel_rect& bounds, const text_info& info,
+    const Paint& paint, const Transform& xform, resample_mode interpolation, font_glyph_cache& glyphs, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::text_impl(destination, bounds, info, default_text_layout(), paint, xform, interpolation, &glyphs, &cache, helpers::clip_arg(clip));
 }
 }  // namespace draw
 }  // namespace gfx

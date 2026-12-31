@@ -59,9 +59,9 @@ static bool draw_case(int k, bitmap<rgb16>& b, draw_cache& c) {
     switch (k) {
         case 0: {
 #ifdef GFX_HAS_PROGMEM
-            const progmem_linear_gradient<rgb16> g({2, 2}, {60, 40}, GFX_PROGMEM_ADDRESS(pstops), 3, spread_method::reflect);
+            const progmem_linear_gradient<rgb16> g({2, 2, 60, 40}, GFX_PROGMEM_ADDRESS(pstops), 3, spread_method::reflect);
 #else
-            const progmem_linear_gradient<rgb16> g({2, 2}, {60, 40}, pstops, 3, spread_method::reflect);
+            const progmem_linear_gradient<rgb16> g({2, 2, 60, 40}, pstops, 3, spread_method::reflect);
 #endif
             return draw::filled_ellipse(b, srect16(2, 2, 61, 45), g, c) == gfx_result::success;
         }
@@ -90,7 +90,7 @@ static bool draw_case(int k, bitmap<rgb16>& b, draw_cache& c) {
         default:
             // a gradient on a polygon fill (strokes are the stroke program's;
             // with them this one doesn't fit in 128 KB)
-            return draw::filled_polygon(b, const_spath16(zig), linear_gradient(spoint16(0, 0), spoint16(64, 0), stops2), fill_rule::even_odd, c) ==
+            return draw::filled_polygon(b, const_spath16(zig), linear_gradient(srect16(0, 0, 64, 0), stops2), fill_rule::even_odd, c) ==
                    gfx_result::success;
     }
 }

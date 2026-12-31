@@ -57,7 +57,7 @@ static void label(Destination& dst, const char* text, const srect16& r, text_jus
 static void hello(canvas_t& dst) {
     const srect16 all(dst.bounds());
     const gradient_stop<pixel_t> sky[] = {{0.0f, ink::midnight_blue}, {1.0f, ink::dark_slate_blue}};
-    DRAW(draw::filled_rectangle(dst, all, linear_gradient(point16(0, 0), point16(0, all.height()), sky)));
+    DRAW(draw::filled_rectangle(dst, all, linear_gradient(rect16(point16(0, 0), point16(0, all.height())), sky)));
     const srect16 card = srect16(0, 0, 259, 109).center(all);
     DRAW(draw::shadow(dst, card, rgba(0, 0, 0, 140), 18, shadow_style({0, 6}, 18)));
     DRAW(draw::filled_rounded_rectangle(dst, card, ink::white, 18));
@@ -165,7 +165,7 @@ static void paints(canvas_t& dst) {
         const srect16 r(x, 12, int16_t(x + 139), 131);
         const spoint16 center(int16_t(x + 70), 72);
         switch (i) {
-            case 0: DRAW(draw::filled_rounded_rectangle(dst, r, linear_gradient(r.top_left(), r.bottom_right(), stops), 20)); break;
+            case 0: DRAW(draw::filled_rounded_rectangle(dst, r, linear_gradient(r, stops), 20)); break;
             case 1: DRAW(draw::filled_rounded_rectangle(dst, r, radial_gradient(center, 75, stops), 20)); break;
             case 2: DRAW(draw::arc(dst, r.inflate(-22, -12), conic_gradient(center, 135, stops), 135, 405, 22)); break;
             default: DRAW(draw::filled_rounded_rectangle(dst, r, texture(photo, r.top_left()), 20)); break;
@@ -177,7 +177,7 @@ static void paints(canvas_t& dst) {
     for (int i = 0; i < 4; ++i) {
         const int16_t x = int16_t(16 + i * 156);
         const srect16 r(x, 172, int16_t(x + 139), 211);
-        DRAW(draw::filled_rectangle(dst, r, linear_gradient(spoint16(int16_t(x + 50), 0), spoint16(int16_t(x + 90), 0), stops, spreads[i])));
+        DRAW(draw::filled_rectangle(dst, r, linear_gradient(srect16(spoint16(int16_t(x + 50), 0), spoint16(int16_t(x + 90), 0)), stops, spreads[i])));
         DRAW(draw::fast_rectangle(dst, r, rule));
         label(dst, spread_names[i], srect16(x, 214, r.x2, 236), text_justify::center, 17);
     }
@@ -261,7 +261,7 @@ static void transforms(canvas_t& dst) {
         if (i == 2) m = to_origin * matrix::create_scale(1.3f, 0.7f) * back;
         if (i == 3) m = to_origin * matrix::create_skew_x(-20) * back;
         if (i == 4) m = to_origin * matrix::create_scale(1.1f, 1.1f) * matrix::create_rotate(-25) * back;
-        DRAW(draw::filled_rounded_rectangle(cell, r, linear_gradient(r.top_left(), r.bottom_left(), stops), 10, m));
+        DRAW(draw::filled_rounded_rectangle(cell, r, linear_gradient(srect16(r.top_left(), r.bottom_left()), stops), 10, m));
         DRAW(draw::rounded_rectangle(cell, r, dark, 10, 2, m));
         DRAW(draw::text(cell, r, text_info("Aa", bold().font, 44), default_text_layout(text_justify::center), ink::white, m));
         if (i) DRAW(draw::rounded_rectangle(cell, r, rule, 10, stroke_style(1).dashed(dashes)));
@@ -414,7 +414,7 @@ static void text_effects(canvas_t& dst) {
         const srect16 r(int16_t(8 + i * 212), 4, int16_t(8 + i * 212 + 199), 93);
         const text_info info("Quick", bold().font, 74);
         const text_edges edges(r, info, layout);
-        if (i == 0) DRAW(draw::text(dst, r, info, layout, linear_gradient(r.top_left(), r.top_right(), stops)));
+        if (i == 0) DRAW(draw::text(dst, r, info, layout, linear_gradient(srect16(r.top_left(), r.top_right()), stops)));
         if (i == 1) DRAW(draw::rasterize(dst, stroke(edges, stroke_style(2, line_cap::butt, line_join::round)), blue));
         if (i == 2) {
             DRAW(draw::shadow(dst, edges, rgba(20, 30, 60, 170), shadow_style({3, 5}, 7)));
@@ -461,7 +461,7 @@ static void icons(canvas_t& dst) {
         const spoint16 at(x, 12);
         if (i == 0) DRAW(draw::fast_icon(dst, at, bell, blue));
         if (i == 1) DRAW(draw::fast_icon(dst, at, bell, green, rotation::rotate90));
-        if (i == 2) DRAW(draw::icon(dst, at, bell, linear_gradient(spoint16(0, 20), spoint16(0, 80), stops)));
+        if (i == 2) DRAW(draw::icon(dst, at, bell, linear_gradient(srect16(0, 20, 0, 80), stops)));
         if (i == 3) DRAW(draw::icon(dst, at, bell, dark, matrix::create_rotate(25, spoint16(int16_t(x + 36), 48))));
         if (i == 4) DRAW(draw::fast_icon(dst, at, bell, blue, rotation::none, true));
         label(dst, names[i], srect16(int16_t(x - 24), 90, int16_t(x + 95), 112), text_justify::center, 15);

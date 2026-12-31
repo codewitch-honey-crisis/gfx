@@ -113,11 +113,10 @@ class vector_image_sink {
     /// @brief A picture, from 0, 0 to its size where transform() has them. Upright or at a
     /// quarter turn it lands on whole pixels; through any other transform it's sampled.
     /// @param picture the picture
-    /// @param from the top left of the part that shows, in its own pixels
-    /// @param to the bottom right corner of that part
+    /// @param part the part that shows, in its own pixels: its corners, exactly (so x2 is where it ends)
     /// @param opacity how opaque it is
     /// @return the result
-    virtual gfx_result picture(const vector_picture& picture, const coord_point& from, const coord_point& to, uint8_t opacity) = 0;
+    virtual gfx_result picture(const vector_picture& picture, const coord_rect& part, uint8_t opacity) = 0;
     /// @brief Fills a mask, where transform() has it.
     /// @param mask the mask
     /// @param paint what fills it, in the same coordinates as a shape's would be

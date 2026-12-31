@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED IDF_TARGET)
-    project(htcw_gfx VERSION 3.1.1)
+    project(htcw_gfx VERSION 3.2.0)
 
     include(FetchContent)
     # the markup reader, for svg, and brings in htcw_io and htcw_bits

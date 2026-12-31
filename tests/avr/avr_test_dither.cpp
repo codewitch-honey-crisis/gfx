@@ -68,7 +68,7 @@ int main() {
     using rgb = rgb_pixel<24>;
     uint32_t sum;
     static const gradient_stop<rgb> stops[] = {{0, rgb(250, 200, 30)}, {1, rgb(10, 40, 180)}};
-    const linear_gradient ramp(spoint16(0, 0), spoint16(96, 64), stops);
+    const linear_gradient ramp(srect16(0, 0, 96, 64), stops);
     static uint8_t mem[1200];
     draw_cache cache(mem, sizeof(mem));
     const srect16 r(3, 2, 91, 60);

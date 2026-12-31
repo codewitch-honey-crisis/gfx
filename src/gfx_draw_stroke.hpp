@@ -1877,7 +1877,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, coord width = 1, line_cap cap = line_cap::butt,
      const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(width, cap, line_join::miter, 4)), paint,
-                                helpers::draw_scratch(scratch), clip);
+                                helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief line() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -1893,7 +1893,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, coord width, line_cap cap, draw_cache& cache,
      const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(width, cap, line_join::miter, 4)), paint,
-                                &cache, clip);
+                                &cache, helpers::clip_arg(clip));
 }
 /// @brief line() with a stroke style (fractional widths, dashes).
 /// @param destination the draw destination
@@ -1906,7 +1906,7 @@ line(Destination& destination, const coord_rect& line, Paint paint, coord width,
 template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief line() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -1919,7 +1919,7 @@ line(Destination& destination, const coord_rect& line, Paint paint, const stroke
 template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, &cache, clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief line() through a transform.
 /// @param destination the draw destination
@@ -1936,7 +1936,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, coord width, line_cap cap, const Transform& xform,
      const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(width, cap, line_join::miter, 4)),
-                                   paint, xform, helpers::draw_scratch(scratch), clip);
+                                   paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief line() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -1953,7 +1953,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, coord width, line_cap cap, const Transform& xform, draw_cache& cache,
      const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(width, cap, line_join::miter, 4)),
-                                   paint, xform, &cache, clip);
+                                   paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief line() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -1968,7 +1968,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 GFX_STROKE_XF_RESULT(Transform, Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, const stroke_style& style, const Transform& xform,
      const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief line() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -1983,7 +1983,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 GFX_STROKE_XF_RESULT(Transform, Clip)
 line(Destination& destination, const coord_rect& line, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
      const Clip& clip = Clip()) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, xform, &cache, clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_line_source(line), helpers::stroke_params(style)), paint, xform, &cache, helpers::clip_arg(clip));
 }
 
 // ---- polyline and polygon ----
@@ -2005,7 +2005,7 @@ polyline(Destination& destination, const coord_path& path, Paint paint, coord wi
          coord miter_limit = 4, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(width, cap, join, miter_limit)),
-                                paint, helpers::draw_scratch(scratch), clip);
+                                paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polyline() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2024,7 +2024,7 @@ polyline(Destination& destination, const coord_path& path, Paint paint, coord wi
          coord miter_limit, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(width, cap, join, miter_limit)),
-                                paint, &cache, clip);
+                                paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief polyline() with a stroke style.
 /// @param destination the draw destination
@@ -2038,7 +2038,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 polyline(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(style)), paint,
-                                helpers::draw_scratch(scratch), clip);
+                                helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polyline() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2052,7 +2052,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 polyline(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(style)), paint,
-                                &cache, clip);
+                                &cache, helpers::clip_arg(clip));
 }
 /// @brief polyline() through a transform.
 /// @param destination the draw destination
@@ -2071,7 +2071,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polyline(Destination& destination, const coord_path& path, Paint paint, coord width, line_cap cap, line_join join, coord miter_limit, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform,
-        helpers::draw_scratch(scratch), clip);
+        helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polyline() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2091,7 +2091,7 @@ polyline(Destination& destination, const coord_path& path, Paint paint, coord wi
          draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform,
-        &cache, clip);
+        &cache, helpers::clip_arg(clip));
 }
 /// @brief polyline() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2107,7 +2107,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polyline(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Transform& xform,
          const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(style)), paint,
-                                   xform, helpers::draw_scratch(scratch), clip);
+                                   xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polyline() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2123,7 +2123,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polyline(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
          const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_path_source<false>(path), helpers::stroke_params(style)), paint,
-                                   xform, &cache, clip);
+                                   xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief Strokes the closed polygon through a path's points (pixel centers),
 /// anti-aliased.
@@ -2141,7 +2141,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, coord width = 1, line_join join = line_join::miter, coord miter_limit = 4, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(
         destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, helpers::draw_scratch(scratch), clip);
+        paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2159,7 +2159,7 @@ polygon(Destination& destination, const coord_path& path, Paint paint, coord wid
         draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(
         destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, &cache, clip);
+        paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief polygon() with a stroke style.
 /// @param destination the draw destination
@@ -2173,7 +2173,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(style)), paint,
-                                helpers::draw_scratch(scratch), clip);
+                                helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2187,7 +2187,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(style)), paint,
-                                &cache, clip);
+                                &cache, helpers::clip_arg(clip));
 }
 /// @brief polygon() through a transform.
 /// @param destination the draw destination
@@ -2205,7 +2205,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, coord width, line_join join, coord miter_limit, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, xform, helpers::draw_scratch(scratch), clip);
+        paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2224,7 +2224,7 @@ polygon(Destination& destination, const coord_path& path, Paint paint, coord wid
         draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, xform, &cache, clip);
+        paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief polygon() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2240,7 +2240,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Transform& xform,
         const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(style)), paint,
-                                   xform, helpers::draw_scratch(scratch), clip);
+                                   xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2256,7 +2256,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 polygon(Destination& destination, const coord_path& path, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
         const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_path_source<true>(path), helpers::stroke_params(style)), paint,
-                                   xform, &cache, clip);
+                                   xform, &cache, helpers::clip_arg(clip));
 }
 
 // ---- box shapes ----
@@ -2277,7 +2277,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 rectangle(Destination& destination, const coord_rect& bounds, Paint paint, coord width = 1, line_join join = line_join::miter, coord miter_limit = 4, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-                                paint, helpers::draw_scratch(scratch), clip);
+                                paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2295,7 +2295,7 @@ rectangle(Destination& destination, const coord_rect& bounds, Paint paint, coord
           draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-                                paint, &cache, clip);
+                                paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a stroke style.
 /// @param destination the draw destination
@@ -2306,9 +2306,9 @@ rectangle(Destination& destination, const coord_rect& bounds, Paint paint, coord
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
-rectangle(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(style)), paint, nullptr,
-                                clip);
+rectangle(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch),
+                                helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2322,7 +2322,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 rectangle(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(style)), paint, &cache,
-                                clip);
+                                helpers::clip_arg(clip));
 }
 /// @brief rectangle() through a transform.
 /// @param destination the draw destination
@@ -2340,7 +2340,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 rectangle(Destination& destination, const coord_rect& bounds, Paint paint, coord width, line_join join, coord miter_limit, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, xform, helpers::draw_scratch(scratch), clip);
+        paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2359,7 +2359,7 @@ rectangle(Destination& destination, const coord_rect& bounds, Paint paint, coord
           draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(width, line_cap::butt, join, miter_limit)),
-        paint, xform, &cache, clip);
+        paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2375,7 +2375,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 rectangle(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Transform& xform,
           const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(style)), paint, xform,
-                                   helpers::draw_scratch(scratch), clip);
+                                   helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2391,7 +2391,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 rectangle(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
           const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, corner_radii()), helpers::stroke_params(style)), paint, xform,
-                                   &cache, clip);
+                                   &cache, helpers::clip_arg(clip));
 }
 
 /// @brief Strokes an ellipse through its box's edge pixels' centers, anti-aliased:
@@ -2409,7 +2409,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, coord width = 1, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(width, line_cap::butt, line_join::round, 4)),
-                                paint, helpers::draw_scratch(scratch), clip);
+                                paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2424,7 +2424,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, coord width, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(width, line_cap::butt, line_join::round, 4)),
-                                paint, &cache, clip);
+                                paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a stroke style (dashes start at the east point and run clockwise).
 /// @param destination the draw destination
@@ -2437,7 +2437,7 @@ ellipse(Destination& destination, const coord_rect& bounds, Paint paint, coord w
 template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2450,7 +2450,7 @@ ellipse(Destination& destination, const coord_rect& bounds, Paint paint, const s
 template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, &cache, clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief ellipse() through a transform.
 /// @param destination the draw destination
@@ -2466,7 +2466,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, coord width, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination,
                                    helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(width, line_cap::butt, line_join::round, 4)),
-                                   paint, xform, helpers::draw_scratch(scratch), clip);
+                                   paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2482,7 +2482,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, coord width, const Transform& xform, draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination,
                                    helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(width, line_cap::butt, line_join::round, 4)),
-                                   paint, xform, &cache, clip);
+                                   paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2497,7 +2497,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 GFX_STROKE_XF_RESULT(Transform, Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Transform& xform,
         const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief ellipse() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2512,7 +2512,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 GFX_STROKE_XF_RESULT(Transform, Clip)
 ellipse(Destination& destination, const coord_rect& bounds, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
         const Clip& clip = Clip()) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, xform, &cache, clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_ellipse_source(bounds), helpers::stroke_params(style)), paint, xform, &cache, helpers::clip_arg(clip));
 }
 
 /// @brief Strokes an arc of an ellipse (a ring segment), anti-aliased. Angles
@@ -2533,7 +2533,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, coord width = 1, line_cap cap = line_cap::butt, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(
         destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(width, cap, line_join::round, 4)), paint,
-        helpers::draw_scratch(scratch), clip);
+        helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief arc() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2552,7 +2552,7 @@ arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start
     draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(
         destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(width, cap, line_join::round, 4)), paint,
-        &cache, clip);
+        &cache, helpers::clip_arg(clip));
 }
 /// @brief arc() with a stroke style.
 /// @param destination the draw destination
@@ -2568,7 +2568,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(style)), paint,
-                                helpers::draw_scratch(scratch), clip);
+                                helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief arc() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2585,7 +2585,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, const stroke_style& style,
     draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(style)), paint,
-                                &cache, clip);
+                                &cache, helpers::clip_arg(clip));
 }
 /// @brief arc() through a transform.
 /// @param destination the draw destination
@@ -2604,7 +2604,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, coord width, line_cap cap, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(width, cap, line_join::round, 4)), paint,
-        xform, helpers::draw_scratch(scratch), clip);
+        xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief arc() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2624,7 +2624,7 @@ arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start
     draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(
         destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(width, cap, line_join::round, 4)), paint,
-        xform, &cache, clip);
+        xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief arc() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2641,7 +2641,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 GFX_STROKE_XF_RESULT(Transform, Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, const stroke_style& style, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(style)),
-                                   paint, xform, helpers::draw_scratch(scratch), clip);
+                                   paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief arc() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2659,7 +2659,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 arc(Destination& destination, const coord_rect& bounds, Paint paint, angle start_angle, angle end_angle, const stroke_style& style, const Transform& xform,
     draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_arc_source(bounds, start_angle, end_angle), helpers::stroke_params(style)),
-                                   paint, xform, &cache, clip);
+                                   paint, xform, &cache, helpers::clip_arg(clip));
 }
 
 /// @brief Strokes a rectangle with rounded corners through its edge pixels'
@@ -2681,7 +2681,7 @@ rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint pain
                   const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(width, line_cap::butt, line_join::miter, 4)),
-                                paint, helpers::draw_scratch(scratch), clip);
+                                paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2699,7 +2699,7 @@ rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint pain
                   const Clip& clip = Clip()) {
     return helpers::stroke_draw(destination,
                                 helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(width, line_cap::butt, line_join::miter, 4)),
-                                paint, &cache, clip);
+                                paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a stroke style (dashes start at the top side's
 /// left end, as SVG's rect).
@@ -2715,7 +2715,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii, const stroke_style& style,
                   const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2730,7 +2730,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii, const stroke_style& style, draw_cache& cache,
                   const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, &cache, clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() through a transform.
 /// @param destination the draw destination
@@ -2748,7 +2748,7 @@ rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint pain
                   const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     return helpers::stroke_draw_xf(destination,
                                    helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(width, line_cap::butt, line_join::miter, 4)),
-                                   paint, xform, helpers::draw_scratch(scratch), clip);
+                                   paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2766,7 +2766,7 @@ rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint pain
                   const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination,
                                    helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(width, line_cap::butt, line_join::miter, 4)),
-                                   paint, xform, &cache, clip);
+                                   paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2779,9 +2779,9 @@ rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint pain
 /// @return the result of the draw
 template <typename Destination, typename Paint, typename Transform, typename Clip = no_clip>
 GFX_STROKE_XF_RESULT(Transform, Clip)
-rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii, const stroke_style& style, const Transform& xform, const Clip& clip = Clip()) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, xform, nullptr,
-                                   clip);
+rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii, const stroke_style& style, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch),
+                                   helpers::clip_arg(clip));
 }
 /// @brief rounded_rectangle() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2798,7 +2798,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 rounded_rectangle(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii, const stroke_style& style, const Transform& xform,
                   draw_cache& cache, const Clip& clip = Clip()) {
     return helpers::stroke_draw_xf(destination, helpers::make_stroke(helpers::stroke_rrect_source(bounds, radii), helpers::stroke_params(style)), paint, xform, &cache,
-                                   clip);
+                                   helpers::clip_arg(clip));
 }
 
 // ---- geometry ----
@@ -2821,7 +2821,7 @@ template <typename Destination, typename Coord, typename Paint, typename Clip = 
 GFX_STROKE_CLIP_RESULT(Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, coord width = 1, line_cap cap = line_cap::butt,
      line_join join = line_join::miter, coord miter_limit = 4, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2838,7 +2838,7 @@ template <typename Destination, typename Coord, typename Paint, typename Clip = 
 GFX_STROKE_CLIP_RESULT(Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, coord width, line_cap cap,
      line_join join, coord miter_limit, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, &cache, clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief path() with a stroke style (fractional widths, dashes: SVG's stroke-* properties).
 /// @param destination the draw destination
@@ -2851,7 +2851,7 @@ path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, 
 template <typename Destination, typename Coord, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, const stroke_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2864,7 +2864,7 @@ path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, 
 template <typename Destination, typename Coord, typename Paint, typename Clip = no_clip>
 GFX_STROKE_CLIP_RESULT(Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, const stroke_style& style, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, &cache, clip);
+    return helpers::stroke_draw(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, &cache, helpers::clip_arg(clip));
 }
 /// @brief path() through a transform (curves and round parts are cut finer for how
 /// far it stretches them).
@@ -2883,7 +2883,7 @@ template <typename Destination, typename Coord, typename Paint, typename Transfo
 GFX_STROKE_XF_RESULT(Transform, Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, coord width, line_cap cap, line_join join, coord miter_limit,
      const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2901,7 +2901,7 @@ template <typename Destination, typename Coord, typename Paint, typename Transfo
 GFX_STROKE_XF_RESULT(Transform, Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, coord width, line_cap cap, line_join join, coord miter_limit,
      const Transform& xform, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform, &cache, clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(width, cap, join, miter_limit)), paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief path() with a stroke style, through a transform.
 /// @param destination the draw destination
@@ -2916,7 +2916,7 @@ template <typename Destination, typename Coord, typename Paint, typename Transfo
 GFX_STROKE_XF_RESULT(Transform, Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, const stroke_style& style, const Transform& xform,
      const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2931,7 +2931,7 @@ template <typename Destination, typename Coord, typename Paint, typename Transfo
 GFX_STROKE_XF_RESULT(Transform, Clip)
 path(Destination& destination, const basic_geometry<Coord>& shape, Paint paint, const stroke_style& style, const Transform& xform, draw_cache& cache,
      const Clip& clip = Clip()) {
-    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, xform, &cache, clip);
+    return helpers::stroke_draw_xf(destination, helpers::make_stroke(shape.view(), helpers::stroke_params(style)), paint, xform, &cache, helpers::clip_arg(clip));
 }
 /// @brief Fills a geometry, anti-aliased (the same as rasterize() of it). Open
 /// subpaths are closed, as SVG fills them.
@@ -2947,7 +2947,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 filled_path(Destination& destination, const Source& shape, Paint paint, fill_rule rule = fill_rule::non_zero,
             const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     static_assert(helpers::is_edge_source_v<Source>, "filled_path() takes a geometry or any other edge source; for an array of points, use filled_polygon()");
-    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, identity_matrix(), helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, identity_matrix(), helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief filled_path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2962,7 +2962,7 @@ GFX_STROKE_CLIP_RESULT(Clip)
 filled_path(Destination& destination, const Source& shape, Paint paint, fill_rule rule, draw_cache& cache,
             const Clip& clip = Clip()) {
     static_assert(helpers::is_edge_source_v<Source>, "filled_path() takes a geometry or any other edge source; for an array of points, use filled_polygon()");
-    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, identity_matrix(), &cache, clip);
+    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, identity_matrix(), &cache, helpers::clip_arg(clip));
 }
 /// @brief filled_path() through a transform.
 /// @param destination the draw destination
@@ -2978,7 +2978,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 filled_path(Destination& destination, const Source& shape, Paint paint, fill_rule rule, const Transform& xform,
             const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
     static_assert(helpers::is_edge_source_v<Source>, "filled_path() takes a geometry or any other edge source; for an array of points, use filled_polygon()");
-    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief filled_path() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -2994,7 +2994,7 @@ GFX_STROKE_XF_RESULT(Transform, Clip)
 filled_path(Destination& destination, const Source& shape, Paint paint, fill_rule rule, const Transform& xform, draw_cache& cache,
             const Clip& clip = Clip()) {
     static_assert(helpers::is_edge_source_v<Source>, "filled_path() takes a geometry or any other edge source; for an array of points, use filled_polygon()");
-    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, xform, &cache, clip);
+    return helpers::raster_draw(destination, helpers::source_view<Source>::get(shape), paint, rule, xform, &cache, helpers::clip_arg(clip));
 }
 
 }  // namespace draw

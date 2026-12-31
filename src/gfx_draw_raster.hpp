@@ -3238,7 +3238,7 @@ gfx_result rasterize_xf(Destination& destination, const Source& source, Paint pa
 template <typename Destination, typename Source, typename Paint, typename Transform, typename Clip>
 gfx_result raster_draw(Destination& destination, const Source& source, Paint paint, fill_rule rule, const Transform& xform, draw_cache* cache, const Clip& clip) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    static_assert(is_draw_clip_v<Clip>, "clip must be an srect16 or a clip shape from clip_to()");
+    static_assert(is_draw_clip_v<Clip>, "clip must be a rectangle or a clip shape from clip_to()");
     // a shape that's empty because it failed isn't the same as one with nothing in it,
     // and neither is a clip
     gfx_result status = source_status(source);
@@ -3259,7 +3259,7 @@ namespace draw {
 // Every anti-aliased draw takes, after its geometry, a paint: a color in any
 // pixel type, a gradient, a texture (or any draw source), a solid_paint or an
 // any_paint (see gfx_draw_paint.hpp). Its last argument is an optional clip:
-// leave it off, pass an srect16 (in destination coordinates), or pass a clip
+// leave it off, pass a rectangle of any coordinate type (whole pixels, in destination coordinates), or pass a clip
 // shape from clip_to(). Each draw also has a form with a transform
 // (matrix::identity, a matrix or a matrixr) before the cache: the transform
 // moves the drawn shape and its paint, never the clip.
@@ -3278,7 +3278,7 @@ template <typename Destination, typename Source, typename Paint, typename Clip =
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const Source& source, Paint paint,
                                                                         fill_rule rule = fill_rule::non_zero,
                                                                         const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::raster_draw(destination, source, paint, rule, identity_matrix(), helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, source, paint, rule, identity_matrix(), helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rasterize() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -3292,7 +3292,7 @@ template <typename Destination, typename Source, typename Paint, typename Clip =
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const Source& source, Paint paint,
                                                                         fill_rule rule, draw_cache& cache,
                                                                         const Clip& clip = Clip()) {
-    return helpers::raster_draw(destination, source, paint, rule, identity_matrix(), &cache, clip);
+    return helpers::raster_draw(destination, source, paint, rule, identity_matrix(), &cache, helpers::clip_arg(clip));
 }
 /// @brief Rasterizes any edge source through a transform, anti-aliased.
 /// @param destination the draw destination
@@ -3306,7 +3306,7 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destin
 template <typename Destination, typename Source, typename Paint, typename Transform, typename Clip = no_clip>
 helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const Source& source,
                                                                                                      Paint paint, fill_rule rule, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::raster_draw(destination, source, paint, rule, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, source, paint, rule, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rasterize() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -3321,7 +3321,7 @@ template <typename Destination, typename Source, typename Paint, typename Transf
 helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const Source& source,
                                                                                                      Paint paint, fill_rule rule, const Transform& xform,
                                                                                                      draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::raster_draw(destination, source, paint, rule, xform, &cache, clip);
+    return helpers::raster_draw(destination, source, paint, rule, xform, &cache, helpers::clip_arg(clip));
 }
 
 /// @brief Fills the polygon through a path's points, anti-aliased. Points
@@ -3338,7 +3338,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> filled_polygon(Destination& destination, const coord_path& path, Paint paint,
                                                                              fill_rule rule = fill_rule::non_zero,
                                                                              const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, identity_matrix(), helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, identity_matrix(), helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief filled_polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -3352,7 +3352,7 @@ template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> filled_polygon(Destination& destination, const coord_path& path, Paint paint,
                                                                              fill_rule rule, draw_cache& cache,
                                                                              const Clip& clip = Clip()) {
-    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, identity_matrix(), &cache, clip);
+    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, identity_matrix(), &cache, helpers::clip_arg(clip));
 }
 /// @brief filled_polygon() through a transform.
 /// @param destination the draw destination
@@ -3367,7 +3367,7 @@ template <typename Destination, typename Paint, typename Transform, typename Cli
 helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> filled_polygon(Destination& destination, const coord_path& path,
                                                                                                           Paint paint, fill_rule rule, const Transform& xform,
                                                                                                           const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief filled_polygon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -3383,7 +3383,7 @@ helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>,
                                                                                                           Paint paint, fill_rule rule, const Transform& xform,
                                                                                                           draw_cache& cache,
                                                                                                           const Clip& clip = Clip()) {
-    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, xform, &cache, clip);
+    return helpers::raster_draw(destination, helpers::polygon_edges(path), paint, rule, xform, &cache, helpers::clip_arg(clip));
 }
 
 }  // namespace draw
@@ -3403,7 +3403,7 @@ shape_clip<Shape> clip_to(const Shape& shape, fill_rule rule = fill_rule::non_ze
 /// @param rect a clipping rectangle as well, in destination coordinates
 /// @return the clip, to pass as a draw's clip argument
 template <typename Shape, typename = helpers::enable_if_t<!helpers::is_path_v<Shape>>>
-shape_clip<Shape> clip_to(const Shape& shape, fill_rule rule, const srect16& rect) {
+shape_clip<Shape> clip_to(const Shape& shape, fill_rule rule, const pixel_rect& rect) {
     return shape_clip<Shape>{shape, rule, rect, true};
 }
 /// @brief Makes a clip shape from the polygon through a path's points (pixel
@@ -3420,7 +3420,7 @@ inline shape_clip<helpers::polygon_edges> clip_to(const coord_path& path, fill_r
 /// @param rule how the polygon's overlapping areas are decided
 /// @param rect a clipping rectangle as well, in destination coordinates
 /// @return the clip, to pass as a draw's clip argument
-inline shape_clip<helpers::polygon_edges> clip_to(const coord_path& path, fill_rule rule, const srect16& rect) {
+inline shape_clip<helpers::polygon_edges> clip_to(const coord_path& path, fill_rule rule, const pixel_rect& rect) {
     return shape_clip<helpers::polygon_edges>{helpers::polygon_edges(path), rule, rect, true};
 }
 /// @brief clip_to() for a path.
@@ -3437,7 +3437,7 @@ shape_clip<helpers::polygon_edges> clip_to(const basic_path<PointT, Space>& path
 /// @param rect a clipping rectangle as well, in destination coordinates
 /// @return the clip, to pass as a draw's clip argument
 template <typename PointT, memory_space Space>
-shape_clip<helpers::polygon_edges> clip_to(const basic_path<PointT, Space>& path, fill_rule rule, const srect16& rect) {
+shape_clip<helpers::polygon_edges> clip_to(const basic_path<PointT, Space>& path, fill_rule rule, const pixel_rect& rect) {
     return clip_to(coord_path(path), rule, rect);
 }
 /// @brief An edge source through a transform:

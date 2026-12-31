@@ -453,7 +453,7 @@ namespace helpers {
 // crops a copy to the clip, the destination and the source: false if nothing
 // is left, else the destination and source rectangles (the same size)
 template <typename Destination, typename Source>
-bool copy_rects(Destination& destination, spoint16 location, const Source& source, const rect16& source_rect, const srect16* clip, rect16* out_dr,
+bool copy_rects(Destination& destination, spoint16 location, const Source& source, const source_area& source_rect, const srect16* clip, rect16* out_dr,
                 rect16* out_sr) {
     srect16 c;
     if (!draw_clip(destination, clip, &c)) return false;
@@ -468,11 +468,10 @@ bool copy_rects(Destination& destination, spoint16 location, const Source& sourc
     // and of the source
     const rect16 sv = reachable_bounds(source);
     if (sv.x1 > sv.x2 || sv.y1 > sv.y2) return false;
-    const rect16 asked = source_rect.normalize();
-    if (!asked.intersects(sv)) return false;
-    const rect16 sr0 = asked.crop(sv);
+    rect16 sr0;
+    if (!source_rect.crop(sv, &sr0)) return false;
     // where the cropped source lands, in 32-bit (location may be far out)
-    int32_t dx1 = int32_t(location.x) + (sr0.x1 - asked.x1), dy1 = int32_t(location.y) + (sr0.y1 - asked.y1);
+    int32_t dx1 = int32_t(location.x) + (sr0.x1 - source_rect.x1), dy1 = int32_t(location.y) + (sr0.y1 - source_rect.y1);
     int32_t dx2 = dx1 + sr0.width() - 1, dy2 = dy1 + sr0.height() - 1;
     int32_t sx1 = sr0.x1, sy1 = sr0.y1;
     if (dx1 < c.x1) {
@@ -492,130 +491,97 @@ bool copy_rects(Destination& destination, spoint16 location, const Source& sourc
 }
 }  // namespace helpers
 
+namespace helpers {
+// true for a copy that moves whole pixels, inside a rectangle at most: the ones here. The
+// rest go through the rasterizer (gfx_draw_paint.hpp)
+template <typename Location, typename Source, typename Clip>
+inline constexpr bool is_plain_copy_v = is_whole_point_v<Location> && is_rect_clip_v<Clip> && !is_dithered_v<Source>;
+// an allocator that a plain copy is given, as any other draw can be, and has no use for
+struct unused_allocator final {
+    constexpr unused_allocator() {}
+    template <typename Allocator>
+    constexpr unused_allocator(Allocator&) {}
+};
+template <bool Fade, typename Destination, typename Source>
+gfx_result copy_plain(Destination& destination, spoint16 location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const srect16* clip) {
+    static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
+    static_assert(is_draw_source_v<Source>, "source must be a draw source (see gfx_target.hpp)");
+    if constexpr (Fade) {
+        if (opacity == 0 && mode == copy_mode::blend) return gfx_result::success;
+    }
+    rect16 dr, sr;
+    if (!copy_rects(destination, location, source, source_rect, clip, &dr, &sr)) return gfx_result::success;
+    return copy_impl<Fade>(destination, dr, source, sr, mode, opacity);
+}
+}  // namespace helpers
+
 namespace draw {
+// Every copy takes the same arguments in the same order:
+//
+//   copy(destination, location, source [, source_rect] [, mode [, opacity]] [, xform [, interpolation]],
+//        then clip and an allocator, or a cache and clip)
+//
+// These are the ones that move whole pixels. gfx_draw_paint.hpp has the ones that take a
+// location with a fraction, a clip shape, a transform or a cache, and gfx_dither.hpp has
+// dither(), which makes a source for any of them.
+
 /// @brief Copies a rectangle of a source to a destination, 1:1. Pixels are converted
 /// when the types differ (through palettes when indexed), and a source with
 /// alpha is composited over the destination in blend mode. Source and
 /// destination may overlap (the same bitmap, or surfaces over one).
+/// An allocator can come last, as in the other draws, but it isn't needed.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands; may be partly
-///   or wholly outside the destination
-/// @param source the draw source (a bitmap, a surface, ...)
-/// @param source_rect the part of the source to copy (corners in any order;
-///   cropped to the source)
+/// @param location where its top left lands, in whole pixels of any coordinate type
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
 /// @param mode blend (the default) or replace; see copy_mode
-/// @param clip an optional clipping rectangle, in destination coordinates (a
-///   clip shape from clip_to() works too: see gfx_draw_paint.hpp)
+/// @param clip an optional clipping rectangle, in destination coordinates
 /// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, spoint16 location, const Source& source, const rect16& source_rect, copy_mode mode = copy_mode::blend,
-                const Clip& clip = Clip()) {
-    static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    static_assert(is_draw_source_v<Source>, "source must be a draw source (see gfx_target.hpp)");
-    rect16 dr, sr;
-    if (!helpers::copy_rects(destination, location, source, source_rect, helpers::clip_rect(clip), &dr, &sr)) return gfx_result::success;
-    return helpers::copy_impl<false>(destination, dr, source, sr, mode, uint8_t(255));
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode = copy_mode::blend, const Clip& clip = Clip(), helpers::unused_allocator = helpers::unused_allocator()) {
+    return helpers::copy_plain<false>(destination, pixel_point(location), source, source_rect, mode, uint8_t(255), helpers::clip_rect(helpers::clip_arg(clip)));
 }
-/// @brief Copies all of a source to a destination, 1:1. See the overload with a
-/// source rectangle.
+/// @brief Copies all of a source to a destination, 1:1.
+/// An allocator can come last, as in the other draws, but it isn't needed.
 /// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param clip an optional clipping rectangle
+/// @param location where its top left lands, in whole pixels of any coordinate type
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param clip an optional clipping rectangle, in destination coordinates
 /// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, spoint16 location, const Source& source, copy_mode mode = copy_mode::blend, const Clip& clip = Clip()) {
-    return copy(destination, location, source, source.bounds(), mode, clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode = copy_mode::blend, const Clip& clip = Clip(), helpers::unused_allocator = helpers::unused_allocator()) {
+    return helpers::copy_plain<false>(destination, pixel_point(location), source, source.bounds(), mode, uint8_t(255), helpers::clip_rect(helpers::clip_arg(clip)));
 }
-/// @brief copy() to an unsigned location, with a source rectangle.
+/// @brief Copies a rectangle of a source at an opacity: for layers composited at a
+/// group's opacity, say. A destination that can't be read gets the pixels at an
+/// opacity of 128 or more, and nothing below. Copies without an opacity don't
+/// carry this code.
+/// An allocator can come last, as in the other draws, but it isn't needed.
 /// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param clip an optional clipping rectangle
+/// @param location where its top left lands, in whole pixels of any coordinate type
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param clip an optional clipping rectangle, in destination coordinates
 /// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, point16 location, const Source& source, const rect16& source_rect, copy_mode mode = copy_mode::blend,
-                const Clip& clip = Clip()) {
-    return copy(destination, (spoint16)location, source, source_rect, mode, clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const Clip& clip = Clip(), helpers::unused_allocator = helpers::unused_allocator()) {
+    return helpers::copy_plain<true>(destination, pixel_point(location), source, source_rect, mode, opacity, helpers::clip_rect(helpers::clip_arg(clip)));
 }
-/// @brief copy() of all of a source to an unsigned location.
+/// @brief Copies all of a source at an opacity.
+/// An allocator can come last, as in the other draws, but it isn't needed.
 /// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param clip an optional clipping rectangle
+/// @param location where its top left lands, in whole pixels of any coordinate type
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param clip an optional clipping rectangle, in destination coordinates
 /// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, point16 location, const Source& source, copy_mode mode = copy_mode::blend, const Clip& clip = Clip()) {
-    return copy(destination, (spoint16)location, source, source.bounds(), mode, clip);
-}
-
-/// @brief Copies a rectangle of a source to a destination, 1:1, at an opacity: each
-/// source pixel's alpha is scaled by it (a source without alpha becomes
-/// uniformly translucent), then blended as copy() blends. Used for layers
-/// composited at a group's opacity. Opacity applies in blend mode; replace
-/// writes the pixels as they are. A destination that can't be read gets the
-/// pixels at an opacity of 128 or more, and nothing below. Copies without an
-/// opacity don't carry this code.
-/// @param destination the draw destination
-/// @param location where the source rectangle's top left lands
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255 (as copy() without one)
-/// @param clip an optional clipping rectangle, in destination coordinates (a
-///   clip shape from clip_to() works too: see gfx_draw_paint.hpp)
-/// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, spoint16 location, const Source& source, const rect16& source_rect, copy_mode mode, uint8_t opacity,
-                const Clip& clip = Clip()) {
-    static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    static_assert(is_draw_source_v<Source>, "source must be a draw source (see gfx_target.hpp)");
-    if (opacity == 0 && mode == copy_mode::blend) return gfx_result::success;
-    rect16 dr, sr;
-    if (!helpers::copy_rects(destination, location, source, source_rect, helpers::clip_rect(clip), &dr, &sr)) return gfx_result::success;
-    return helpers::copy_impl<true>(destination, dr, source, sr, mode, opacity);
-}
-/// @brief Copies all of a source at an opacity. See the overload with a source rectangle.
-/// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param opacity the opacity, 0 to 255
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, spoint16 location, const Source& source, copy_mode mode, uint8_t opacity, const Clip& clip = Clip()) {
-    return copy(destination, location, source, source.bounds(), mode, opacity, clip);
-}
-/// @brief copy() at an opacity to an unsigned location, with a source rectangle.
-/// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param opacity the opacity, 0 to 255
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, point16 location, const Source& source, const rect16& source_rect, copy_mode mode, uint8_t opacity,
-                const Clip& clip = Clip()) {
-    return copy(destination, (spoint16)location, source, source_rect, mode, opacity, clip);
-}
-/// @brief copy() of all of a source at an opacity to an unsigned location.
-/// @param destination the draw destination
-/// @param location where the source's top left lands
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param opacity the opacity, 0 to 255
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename Source, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_rect_clip_v<Clip> && !helpers::is_dithered_v<Source>, gfx_result> copy(Destination& destination, point16 location, const Source& source, copy_mode mode, uint8_t opacity, const Clip& clip = Clip()) {
-    return copy(destination, (spoint16)location, source, source.bounds(), mode, opacity, clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, const Clip& clip = Clip(), helpers::unused_allocator = helpers::unused_allocator()) {
+    return helpers::copy_plain<true>(destination, pixel_point(location), source, source.bounds(), mode, opacity, helpers::clip_rect(helpers::clip_arg(clip)));
 }
 }  // namespace draw
 }  // namespace gfx

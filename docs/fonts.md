@@ -127,7 +127,7 @@ draw::fast_text(dst, box, info, ink::white, glyphs);   // the same, keeping the 
 
 static const gradient_stop<rgb_pixel<16>> stops[] = {{0, ink::orange_red}, {1, ink::gold}};
 draw::text(dst, box.offset(0, 80), info, default_text_layout(text_justify::center),
-           linear_gradient(point16(10, 0), point16(309, 0), stops));
+           linear_gradient(rect16(10, 0, 309, 0), stops));
 ```
 
 A `text_info` holds pointers to the text and the font. For text that isn't null-terminated, give its length in bytes after it. A size of 0 means the largest that fits the rectangle.

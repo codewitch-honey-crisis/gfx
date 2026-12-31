@@ -39,12 +39,14 @@ They're in `gfx_draw_fast.hpp`, which you can include without the rest.
 | `fast_line(dst, line, color)` | the line is a rectangle's two corners, both drawn |
 | `fast_rectangle`, `fast_filled_rectangle(dst, bounds, color)` | |
 | `fast_ellipse`, `fast_filled_ellipse(dst, bounds, color)` | |
-| `fast_arc`, `fast_filled_arc(dst, bounds, color, start_angle, end_angle)` | whole degrees, clockwise from east |
+| `fast_arc`, `fast_filled_arc(dst, bounds, color, start_angle, end_angle)` | degrees, clockwise from east |
 | `fast_rounded_rectangle`, `fast_filled_rounded_rectangle(dst, bounds, color, radii)` | |
 | `fast_polyline`, `fast_polygon(dst, path, color)` | |
 | `fast_filled_polygon(dst, path, color, rule)` | |
 
 All of them end with an optional clip rectangle.
+
+**They take what the anti-aliased draws take:** points, rectangles, paths and clips of any coordinate type, one radius or a size, and any angle. So `fast_` can be added to a draw or taken away, and the rest of the call stays as it is. These work in whole pixels and whole degrees, so a fraction goes to the nearest one.
 
 ```cpp
 using ink = color<rgb_pixel<16>>;

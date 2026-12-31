@@ -566,19 +566,19 @@ class texture final {
     /// @param spread_ what lies outside the paint (see spread_method)
     /// @param interpolation_mode how to resample
     /// @param opacity_ the opacity, 0 to 255
-    texture(const Source& src, const rect16& src_rect, const coord_rect& dst_rect, spread_method spread_ = spread_method::pad,
+    texture(const Source& src, const source_area& src_rect, const coord_rect& dst_rect, spread_method spread_ = spread_method::pad,
             resample_mode interpolation_mode = resample_mode::automatic, uint8_t opacity_ = 255)
         : source(src), placement(), spread(spread_), interpolation(interpolation_mode), opacity(opacity_) {
         const coord_rect d = dst_rect.normalize();
-        const rect16 s = src_rect.normalize();
-        const int32_t sw = int32_t(s.width()), sh = int32_t(s.height());
+        const source_area& s = src_rect;
+        const int32_t sw = s.x2 - s.x1 + 1, sh = s.y2 - s.y1 + 1;
         const int32_t dw = d.x2.raw - d.x1.raw + 256, dh = d.y2.raw - d.y1.raw + 256;  // 24.8
         // scale = dw / sw in 16.16, from a 32-bit long division
         const int32_t kx = int32_t(math::div_shift(uint32_t(dw), uint32_t(sw), 8, 0x7FFFFFFFu));
         const int32_t ky = int32_t(math::div_shift(uint32_t(dh), uint32_t(sh), 8, 0x7FFFFFFFu));
         // x' = (x - s.x1) * kx + d.x1
-        placement = matrix::from_raw(kx, 0, 0, ky, scalar(d.x1).raw - helpers::fx16_mul(kx, int32_t(s.x1) * 65536),
-                                     scalar(d.y1).raw - helpers::fx16_mul(ky, int32_t(s.y1) * 65536));
+        placement = matrix::from_raw(kx, 0, 0, ky, scalar(d.x1).raw - helpers::fx16_mul(kx, s.x1 * 65536),
+                                     scalar(d.y1).raw - helpers::fx16_mul(ky, s.y1 * 65536));
     }
 };
 
@@ -703,8 +703,9 @@ class gradient_base {
 };
 
 /// @brief A linear gradient from (x1, y1), where it is 0, to (x2, y2), where it is
-/// 1, in gradient space. Endpoints are 16.16; constructors take integers,
-/// any math::fixed, or floats.
+/// 1, in gradient space. The two points are a rectangle's corners, of any coordinate
+/// type, as draw::line()'s are: linear_gradient(bounds, stops) runs from the top left of
+/// bounds to its bottom right. Swap the corners to turn it round.
 template <typename PixelType, typename PaletteType = palette_none<PixelType>, memory_space Space = memory_space::ram>
 class linear_gradient final : public gradient_base<linear_gradient<PixelType, PaletteType, Space>, PixelType, PaletteType, Space> {
     using base_type = gradient_base<linear_gradient<PixelType, PaletteType, Space>, PixelType, PaletteType, Space>;
@@ -719,25 +720,23 @@ class linear_gradient final : public gradient_base<linear_gradient<PixelType, Pa
     /// @brief The end, down, 16.16 raw.
     int32_t y2;
     /// @brief A gradient over a caller array of stops (count stops).
-    /// @param from the start point (offset 0)
-    /// @param to the end point (offset 1)
+    /// @param line its two ends: (x1, y1) is offset 0, and (x2, y2) offset 1
     /// @param stops_ the stops (a view: they must outlive the gradient)
     /// @param count the number of elements
     /// @param spread_ what lies outside the paint (see spread_method)
     /// @param palette the palette (null: none)
-    linear_gradient(scalar_point from, scalar_point to, typename base_type::stops_pointer_type stops_, size_t count,
+    linear_gradient(const scalar_rect& line, typename base_type::stops_pointer_type stops_, size_t count,
                     spread_method spread_ = spread_method::pad, const PaletteType* palette = nullptr)
-        : base_type(stops_, count, palette, spread_), x1(from.x.raw), y1(from.y.raw), x2(to.x.raw), y2(to.y.raw) {}
-    /// @brief A gradient between two points, over an array of stops.
-    /// @param from the start point (offset 0)
-    /// @param to the end point (offset 1)
+        : base_type(stops_, count, palette, spread_), x1(line.x1.raw), y1(line.y1.raw), x2(line.x2.raw), y2(line.y2.raw) {}
+    /// @brief A gradient along a line, over an array of stops.
+    /// @param line its two ends: (x1, y1) is offset 0, and (x2, y2) offset 1
     /// @param stops_ the stops (a view: they must outlive the gradient)
     /// @param spread_ what lies outside the paint (see spread_method)
     /// @param palette the palette (null: none)
     template <size_t N, memory_space S = Space, typename = helpers::enable_if_t<S == memory_space::ram>>
-    linear_gradient(scalar_point from, scalar_point to, const gradient_stop<PixelType> (&stops_)[N], spread_method spread_ = spread_method::pad,
+    linear_gradient(const scalar_rect& line, const gradient_stop<PixelType> (&stops_)[N], spread_method spread_ = spread_method::pad,
                     const PaletteType* palette = nullptr)
-        : linear_gradient(from, to, &stops_[0], N, spread_, palette) {}
+        : linear_gradient(line, &stops_[0], N, spread_, palette) {}
 };
 
 /// @brief A radial gradient as SVG draws one: 0 at the focal circle (fx, fy, fr), 1
@@ -832,13 +831,13 @@ class conic_gradient final : public gradient_base<conic_gradient<PixelType, Pale
 // deduction from an array of stops
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, size_t N>
-linear_gradient(scalar_point, scalar_point, const gradient_stop<P> (&)[N]) -> linear_gradient<P>;
+linear_gradient(scalar_rect, const gradient_stop<P> (&)[N]) -> linear_gradient<P>;
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, size_t N>
-linear_gradient(scalar_point, scalar_point, const gradient_stop<P> (&)[N], spread_method) -> linear_gradient<P>;
+linear_gradient(scalar_rect, const gradient_stop<P> (&)[N], spread_method) -> linear_gradient<P>;
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, size_t N, typename Pal>
-linear_gradient(scalar_point, scalar_point, const gradient_stop<P> (&)[N], spread_method, const Pal*) -> linear_gradient<P, Pal>;
+linear_gradient(scalar_rect, const gradient_stop<P> (&)[N], spread_method, const Pal*) -> linear_gradient<P, Pal>;
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, size_t N>
 radial_gradient(scalar_point, scalar, const gradient_stop<P> (&)[N]) -> radial_gradient<P>;
@@ -856,7 +855,7 @@ template <typename P, size_t N, typename Pal>
 conic_gradient(scalar_point, angle, const gradient_stop<P> (&)[N], const Pal*) -> conic_gradient<P, Pal>;
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, typename... Rest>
-linear_gradient(scalar_point, scalar_point, const gradient_stop<P>*, size_t, Rest...) -> linear_gradient<P>;
+linear_gradient(scalar_rect, const gradient_stop<P>*, size_t, Rest...) -> linear_gradient<P>;
 /// @brief Deduces the gradient's pixel type (and palette type) from its stops.
 template <typename P, typename... Rest>
 radial_gradient(scalar_point, scalar, scalar_point, scalar, const gradient_stop<P>*, size_t, Rest...)
@@ -2530,6 +2529,12 @@ inline bool copy_landing(const coord_point& location, int32_t w, int32_t h, coor
     *out_bounds = coord_rect(location.x, location.y, fixed24_8::from_raw(x2), fixed24_8::from_raw(y2));  // saturates
     return true;
 }
+// where the part of a source that's there lands, when at is where all that was asked for does
+inline coord_point copy_moved(const coord_point& at, const source_area& asked, const rect16& part) {
+    const int32_t dx = int32_t(part.x1) - asked.x1, dy = int32_t(part.y1) - asked.y1;
+    if (dx == 0 && dy == 0) return at;
+    return coord_point(fixed24_8::from_raw(at.x.raw + dx * raster_one), fixed24_8::from_raw(at.y.raw + dy * raster_one));
+}
 // a scale-and-move transform takes the copy's rectangle (pixel corners) to
 // one whose corners lie within 1/64 px of whole pixels: those snapped bounds
 // (a stretch's destination rectangle), drawn untransformed so its edges are
@@ -2560,13 +2565,14 @@ bool copy_snap_bounds(const Xform& x, const coord_rect& r, srect16* out_bounds) 
 // directly, no resampling) and clip (any clip: a rect or a clip shape). The
 // spread is pad, so a resampled copy's edges stay opaque.
 template <typename Destination, typename Source, typename Transform, typename Clip>
-gfx_result copy_raster(Destination& destination, const coord_point& location, const Source& source, const rect16& source_rect, copy_mode mode, uint8_t opacity,
+gfx_result copy_raster(Destination& destination, const coord_point& at, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity,
                        const Transform& xform, resample_mode interpolation, draw_cache* cache, const Clip& clip) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
     static_assert(is_draw_source_v<Source>, "source must be a draw source (see gfx_target.hpp)");
     if (opacity == 0 && mode == copy_mode::blend) return gfx_result::success;
-    const rect16 sr = source_rect.normalize().crop(source.bounds());
-    if (!sr.intersects(source.bounds())) return gfx_result::success;
+    rect16 sr;
+    if (!source_rect.crop(source.bounds(), &sr)) return gfx_result::success;
+    const coord_point location = copy_moved(at, source_rect, sr);
     coord_rect dr;
     if (!copy_landing(location, int32_t(sr.width()), int32_t(sr.height()), &dr)) return gfx_result::success;
     // source pixel (sx, sy) lands at (sx + dx, sy + dy), before xform
@@ -2576,7 +2582,7 @@ gfx_result copy_raster(Destination& destination, const coord_point& location, co
     if constexpr (Source::pixel_type::has_alpha && !is_opaque_source_v<Source>) {
         if (mode == copy_mode::replace) {
             const opaque_source<Source> os{source};
-            return copy_raster(destination, location, os, source_rect, copy_mode::blend, op, xform, interpolation, cache, clip);
+            return copy_raster(destination, at, os, source_rect, copy_mode::blend, op, xform, interpolation, cache, clip);
         }
     }
     if constexpr (!is_same_v<Transform, identity_matrix>) {
@@ -2590,20 +2596,33 @@ gfx_result copy_raster(Destination& destination, const coord_point& location, co
     const texture<Source> t(source, offset, spread_method::pad, interpolation, op);
     return raster_draw(destination, rounded_rectangle_edges(dr, corner_radii()), t, fill_rule::non_zero, xform, cache, clip);
 }
-// copy() with a transform: matrix::identity with no clip or a clip rectangle
-// is the plain 1:1 copy, at no cost; anything else goes through copy_raster
+// how a dithered source is copied (gfx_dither.hpp has it)
+template <typename Source>
+struct dithered_copier;
+// all of a source
+template <typename Source>
+source_area copy_bounds(const Source& source) {
+    if constexpr (is_dithered_v<Source>) return source.paint.bounds();
+    else return source.bounds();
+}
+// what every copy that isn't a plain one comes to. One that turns out to be, as its location
+// has no fraction and there's no transform and no clip shape, is done as one: the pixels
+// are the same whatever type the location is
 template <bool Fade, typename Destination, typename Location, typename Source, typename Transform, typename Clip>
-gfx_result copy_xf(Destination& destination, const Location& location, const Source& source, const rect16& source_rect, copy_mode mode, uint8_t opacity,
+gfx_result copy_xf(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity,
                    const Transform& xform, resample_mode interpolation, draw_cache* cache, const Clip& clip) {
-    if constexpr (is_same_v<Transform, identity_matrix> && is_rect_clip_v<Clip> && is_whole_point_v<Location>) {
+    if constexpr (is_dithered_v<Source>) {
+        return dithered_copier<Source>::copy(destination, location, source, source_rect, mode, opacity, xform, interpolation, cache, clip);
+    } else if constexpr (is_same_v<Transform, identity_matrix> && is_rect_clip_v<Clip>) {
         (void)xform;
-        (void)cache;
-        (void)interpolation;
-        if constexpr (Fade) {
-            return draw::copy(destination, (spoint16)location, source, source_rect, mode, opacity, clip);
+        if constexpr (is_whole_point_v<Location>) {
+            (void)cache;
+            (void)interpolation;
+            return copy_plain<Fade>(destination, pixel_point(location), source, source_rect, mode, opacity, clip_rect(clip));
         } else {
-            (void)opacity;
-            return draw::copy(destination, (spoint16)location, source, source_rect, mode, clip);
+            const coord_point at(location);
+            if (((at.x.raw | at.y.raw) & (raster_one - 1)) == 0) return copy_plain<Fade>(destination, pixel_point(at), source, source_rect, mode, opacity, clip_rect(clip));
+            return copy_raster(destination, at, source, source_rect, mode, opacity, xform, interpolation, cache, clip);
         }
     } else {
         return copy_raster(destination, location, source, source_rect, mode, opacity, xform, interpolation, cache, clip);
@@ -2612,12 +2631,11 @@ gfx_result copy_xf(Destination& destination, const Location& location, const Sou
 }  // namespace helpers
 
 namespace draw {
-// copy() through a clip shape, or through a transform. These go through the
-// rasterizer (the source as a texture moved by whole pixels; resampled under
-// a transform), so edges are anti-aliased against the clip shape and the
-// transformed rectangle. In replace mode the source's alpha is ignored, and
-// edge pixels blend by their coverage. The forms without a cache use the
-// GFX_DRAW_CACHE_STACK_SIZE stack buffer. A transform moves the copied
+// The copies that aren't plain (see gfx_draw_copy.hpp for those, and for the order that all
+// of them have their arguments in). A location with a fraction, a clip shape and a transform
+// go through the rasterizer (the source as a texture), so edges are anti-aliased against
+// the clip shape and the transformed rectangle. In replace mode the source's alpha is
+// ignored then, and edge pixels blend by their coverage. A transform moves the copied
 // rectangle and its pixels together (location is before the transform).
 //
 // A stretch (gfx 2.x's scaled draw::bitmap) is a copy through a fit matrix:
@@ -2625,223 +2643,240 @@ namespace draw {
 //              matrix::create_fit_to(ssize16(w, h), bounds), resample_mode::bilinear);
 // where w and h are src_rect's size. Its edges land exactly on bounds.
 
-/// @brief Copies a rectangle of a source inside a clip shape.
+/// @brief Copies a rectangle of a source to a location with a fraction, or inside a clip shape.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param clip the clip shape (see clip_to())
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Source, typename Shape>
-helpers::enable_if_t<helpers::is_point_v<Location>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const rect16& source_rect, copy_mode mode, const shape_clip<Shape>& clip, allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_raster(destination, location, source, source_rect, mode, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip> && !helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode = copy_mode::blend, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief Copies all of a source inside a clip shape.
+/// @brief Copies a rectangle of a source, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param clip the clip shape (see clip_to())
-/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Source, typename Shape>
-helpers::enable_if_t<helpers::is_point_v<Location>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, const shape_clip<Shape>& clip, allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_raster(destination, location, source, source.bounds(), mode, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
 }
-/// @brief Copies a rectangle of a source at an opacity inside a clip shape.
+/// @brief Copies all of a source to a location with a fraction, or inside a clip shape.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param clip the clip shape (see clip_to())
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Source, typename Shape>
-helpers::enable_if_t<helpers::is_point_v<Location>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const rect16& source_rect, copy_mode mode, uint8_t opacity, const shape_clip<Shape>& clip, allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_raster(destination, location, source, source_rect, mode, opacity, identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip> && !helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode = copy_mode::blend, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<false>(destination, location, source, helpers::copy_bounds(source), mode, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief Copies all of a source at an opacity inside a clip shape.
+/// @brief Copies all of a source, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param clip the clip shape (see clip_to())
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<false>(destination, location, source, helpers::copy_bounds(source), mode, uint8_t(255), identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
+}
+/// @brief Copies a rectangle of a source at an opacity, to a location with a fraction or inside a clip shape.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Source, typename Shape>
-helpers::enable_if_t<helpers::is_point_v<Location>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, const shape_clip<Shape>& clip, allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_raster(destination, location, source, source.bounds(), mode, opacity, identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), clip);
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip> && !helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief Copies a rectangle of a source at an opacity, with a draw cache.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
+}
+/// @brief Copies all of a source at an opacity, to a location with a fraction or inside a clip shape.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip> && !helpers::is_plain_copy_v<Location, Source, Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<true>(destination, location, source, helpers::copy_bounds(source), mode, opacity, identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief Copies all of a source at an opacity, with a draw cache.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<true>(destination, location, source, helpers::copy_bounds(source), mode, opacity, identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
 }
 /// @brief Copies a rectangle of a source through a transform.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, const rect16& source_rect,
-                                                                                                  copy_mode mode, const Transform& xform,
-                                                                                                  resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), xform, interpolation, helpers::draw_scratch(scratch), clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief copy() with a draw cache: scratch memory so big shapes and gradients draw faster.
+/// @brief Copies a rectangle of a source through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, const rect16& source_rect,
-                                                                                                  copy_mode mode, const Transform& xform,
-                                                                                                  resample_mode interpolation,
-                                                                                                  draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), xform, interpolation, &cache, clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<false>(destination, location, source, source_rect, mode, uint8_t(255), xform, interpolation, &cache, helpers::clip_arg(clip));
 }
 /// @brief Copies all of a source through a transform.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, copy_mode mode, const Transform& xform,
-                                                                                                  resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_xf<false>(destination, location, source, source.bounds(), mode, uint8_t(255), xform, interpolation, helpers::draw_scratch(scratch), clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<false>(destination, location, source, helpers::copy_bounds(source), mode, uint8_t(255), xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief copy() with a draw cache: scratch memory so big shapes and gradients draw faster.
+/// @brief Copies all of a source through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, copy_mode mode, const Transform& xform,
-                                                                                                  resample_mode interpolation,
-                                                                                                  draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::copy_xf<false>(destination, location, source, source.bounds(), mode, uint8_t(255), xform, interpolation, &cache, clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<false>(destination, location, source, helpers::copy_bounds(source), mode, uint8_t(255), xform, interpolation, &cache, helpers::clip_arg(clip));
 }
-/// @brief Copies a rectangle of a source at an opacity through a transform.
+/// @brief Copies a rectangle of a source at an opacity, through a transform.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, const rect16& source_rect,
-                                                                                                  copy_mode mode, uint8_t opacity, const Transform& xform,
-                                                                                                  resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, xform, interpolation, helpers::draw_scratch(scratch), clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief copy() with a draw cache: scratch memory so big shapes and gradients draw faster.
+/// @brief Copies a rectangle of a source at an opacity, through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param source_rect the part of the source to copy
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param source_rect the part of the source to copy, in any coordinate type (corners in any order; what's outside the source is left out)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, const rect16& source_rect,
-                                                                                                  copy_mode mode, uint8_t opacity, const Transform& xform,
-                                                                                                  resample_mode interpolation,
-                                                                                                  draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, xform, interpolation, &cache, clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<true>(destination, location, source, source_rect, mode, opacity, xform, interpolation, &cache, helpers::clip_arg(clip));
 }
-/// @brief Copies all of a source at an opacity through a transform.
+/// @brief Copies all of a source at an opacity, through a transform.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, copy_mode mode, uint8_t opacity,
-                                                                                                  const Transform& xform,
-                                                                                                  resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_xf<true>(destination, location, source, source.bounds(), mode, opacity, xform, interpolation, helpers::draw_scratch(scratch), clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::copy_xf<true>(destination, location, source, helpers::copy_bounds(source), mode, opacity, xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief copy() with a draw cache: scratch memory so big shapes and gradients draw faster.
+/// @brief Copies all of a source at an opacity, through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where the source rectangle's top left lands, in any
-///   coordinate type (a fraction resamples) (before the transform)
-/// @param source the draw source
-/// @param mode blend or replace; see copy_mode
-/// @param opacity 0 (invisible) to 255
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample (automatic: nearest for whole-pixel
-///   moves, bilinear shrinking, bicubic enlarging)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param mode blend (the default) or replace; see copy_mode
+/// @param opacity 0 (invisible) to 255. It scales each pixel's alpha in blend mode; replace writes the pixels as they are
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the pixels, and not the clip
+/// @param interpolation how to resample (automatic: nearest for whole-pixel moves, bilinear shrinking, bicubic enlarging)
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
 /// @return the result of the draw
 template <typename Location = spoint16, typename Destination, typename Source, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location,
-                                                                                                  const Source& source, copy_mode mode, uint8_t opacity,
-                                                                                                  const Transform& xform,
-                                                                                                  resample_mode interpolation,
-                                                                                                  draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::copy_xf<true>(destination, location, source, source.bounds(), mode, opacity, xform, interpolation, &cache, clip);
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, copy_mode mode, uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<true>(destination, location, source, helpers::copy_bounds(source), mode, opacity, xform, interpolation, &cache, helpers::clip_arg(clip));
+}
+/// @brief Copies all of a source in blend mode, with a draw cache: copy(dst, location, dither(photo), cache).
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param source the draw source (a bitmap, a surface, dither() of one...)
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw
+template <typename Location = spoint16, typename Destination, typename Source, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const Location& location, const Source& source, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::copy_xf<false>(destination, location, source, helpers::copy_bounds(source), copy_mode::blend, uint8_t(255), identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
 }
 }  // namespace draw
 }  // namespace gfx

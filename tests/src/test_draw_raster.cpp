@@ -343,7 +343,7 @@ TEST(aa_surface_off_target) {
             case 2: return draw::polyline(dst, const_spath16(zig), ink, 3, line_cap::round, line_join::round, 4);
             case 3: return draw::rounded_rectangle(dst, r, ink, int16_t(14), 3);
             case 4: return draw::shadow(dst, srect16(25, 20, 95, 78), rgba_pixel<32>(0, 0, 0, 128), 8, shadow_style({0, 3}, 10));
-            case 5: return draw::filled_rounded_rectangle(dst, r, linear_gradient(spoint16(8, 5), spoint16(112, 93), stops), int16_t(14));
+            case 5: return draw::filled_rounded_rectangle(dst, r, linear_gradient(srect16(8, 5, 112, 93), stops), int16_t(14));
             default: return draw::arc(dst, r, ink, 0, 270, 6, line_cap::round);
         }
     };

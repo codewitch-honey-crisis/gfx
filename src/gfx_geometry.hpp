@@ -970,6 +970,28 @@ class basic_geometry final {
         template <typename T>
         constexpr point_type(const pointx<T>& point) : x(point.x), y(point.y) {}
     };
+    /// @brief A rectangle whose corners are two points, for line(). It converts from a rectangle
+    /// of any coordinate type.
+    struct rect_type final {
+        /// @brief The first x coordinate.
+        value_type x1;
+        /// @brief The first y coordinate.
+        value_type y1;
+        /// @brief The second x coordinate.
+        value_type x2;
+        /// @brief The second y coordinate.
+        value_type y2;
+        /// @brief A rectangle from its corners.
+        /// @param x1_ the first x coordinate
+        /// @param y1_ the first y coordinate
+        /// @param x2_ the second x coordinate
+        /// @param y2_ the second y coordinate
+        constexpr rect_type(value_type x1_, value_type y1_, value_type x2_, value_type y2_) : x1(x1_), y1(y1_), x2(x2_), y2(y2_) {}
+        /// @brief A rectangle of any coordinate type.
+        /// @param rect the rectangle
+        template <typename T>
+        constexpr rect_type(const rectx<T>& rect) : x1(rect.x1), y1(rect.y1), x2(rect.x2), y2(rect.y2) {}
+    };
     /// @brief The geometry as an edge source.
     using view_type = basic_geometry_view<Coord>;
 
@@ -1484,11 +1506,11 @@ class basic_geometry final {
     /// @param r the radius
     /// @return gfx_result::success, or an error
     gfx_result circle(const point_type& center, value_type r) { return circle(center.x, center.y, r); }
-    /// @brief line() between two points.
-    /// @param from the start
-    /// @param to the end
-    /// @return gfx_result::success, or an error
-    gfx_result line(const point_type& from, const point_type& to) { return line(from.x, from.y, to.x, to.y); }
+    /// @brief A line between a rectangle's corners, (x1, y1) and (x2, y2), of any coordinate
+    /// type, used exactly as given.
+    /// @param ends the two ends
+    /// @return the result
+    gfx_result line(const rect_type& ends) { return line(ends.x1, ends.y1, ends.x2, ends.y2); }
     /// @brief An open subpath through a path's points (SVG polyline). A fill
     /// closes it, as SVG does.
     /// @param path the points
@@ -1592,7 +1614,7 @@ namespace draw {
 template <typename Destination, typename Coord, typename Paint, typename Transform, typename Clip = no_clip>
 helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const basic_geometry<Coord>& source,
                                                                                                      Paint paint, fill_rule rule, const Transform& xform, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::raster_draw(destination, source.view(), paint, rule, xform, helpers::draw_scratch(scratch), clip);
+    return helpers::raster_draw(destination, source.view(), paint, rule, xform, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief rasterize() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -1607,7 +1629,7 @@ template <typename Destination, typename Coord, typename Paint, typename Transfo
 helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> rasterize(Destination& destination, const basic_geometry<Coord>& source,
                                                                                                      Paint paint, fill_rule rule, const Transform& xform,
                                                                                                      draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::raster_draw(destination, source.view(), paint, rule, xform, &cache, clip);
+    return helpers::raster_draw(destination, source.view(), paint, rule, xform, &cache, helpers::clip_arg(clip));
 }
 }  // namespace draw
 /// @brief Makes a clip shape from a geometry. The geometry must outlive the
@@ -1626,7 +1648,7 @@ shape_clip<basic_geometry_view<Coord>> clip_to(const basic_geometry<Coord>& shap
 /// @param rect a clipping rectangle as well, in destination coordinates
 /// @return the clip, to pass as a draw's clip argument
 template <typename Coord>
-shape_clip<basic_geometry_view<Coord>> clip_to(const basic_geometry<Coord>& shape, fill_rule rule, const srect16& rect) {
+shape_clip<basic_geometry_view<Coord>> clip_to(const basic_geometry<Coord>& shape, fill_rule rule, const pixel_rect& rect) {
     return shape_clip<basic_geometry_view<Coord>>{shape.view(), rule, rect, true};
 }
 /// @brief A geometry as an edge source (matrix::identity: as it is). The geometry

@@ -424,7 +424,7 @@ TEST(icon_draw_icon_identity) {
     static_bitmap<alpha_pixel<8>, 40, 20> solid;
     (void)solid.fill(solid.bounds(), alpha_pixel<8>(255));
     const gradient_stop<gray> st[] = {{0, gray(uint8_t(0))}, {1, gray(uint8_t(255))}};
-    const linear_gradient lg(spoint16(0, 0), spoint16(W, 0), st);
+    const linear_gradient lg(srect16(0, 0, W, 0), st);
     {
         g8 a, b;
         noise(a, 3);
@@ -477,7 +477,7 @@ TEST(icon_draw_icon_transforms) {
     // the paint follows the matrix, like the other draws
     {
         const gradient_stop<gray> st[] = {{0, gray(uint8_t(10))}, {1, gray(uint8_t(240))}};
-        const linear_gradient lg(spoint16(0, 0), spoint16(40, 0), st);
+        const linear_gradient lg(srect16(0, 0, 40, 0), st);
         static_bitmap<alpha_pixel<1>, 40, 20> solid;
         (void)solid.fill(solid.bounds(), alpha_pixel<1>(1));
         const matrix m = matrix::create_translate(int16_t(13), int16_t(9));
@@ -533,7 +533,7 @@ TEST(icon_draw_icon_transforms) {
         c888 a;
         (void)a.fill(a.bounds(), rgb24(uint8_t(255), uint8_t(255), uint8_t(255)));
         const gradient_stop<rgb24> st[] = {{0, rgb24(uint8_t(200), uint8_t(0), uint8_t(60))}, {1, rgb24(uint8_t(0), uint8_t(60), uint8_t(200))}};
-        const linear_gradient lg(spoint16(0, 0), spoint16(W, H), st);
+        const linear_gradient lg(srect16(0, 0, W, H), st);
         const matrix m = matrix::create_scale(fixed16_16(3), fixed16_16(3)) * matrix::create_rotate(30) * matrix::create_translate(int16_t(45), int16_t(4));
         CHECK(draw::icon(a, spoint16(0, 0), s.bmp, lg, m, resample_mode::bilinear, false, cache) == gfx_result::success);
         int drawn = 0;

@@ -74,7 +74,7 @@ TEST(paint_uniform_equals_solid) {
     static_bitmap<gray, 1, 1> one;
     one.fill(one.bounds(), gray(uint8_t(200)));
     const gradient_stop<gray> st[] = {{0, gray(uint8_t(200))}, {1, gray(uint8_t(200))}};
-    const linear_gradient lg(spoint16(0, 0), spoint16(50, 10), st);
+    const linear_gradient lg(srect16(0, 0, 50, 10), st);
     static gbmp a, b, c, d;
     const srect16 shapes[] = {srect16(10, 8, 90, 60), srect16(3, 3, 20, 30), srect16(-20, -10, 40, 40)};
     for (const auto& r : shapes) {
@@ -161,23 +161,23 @@ TEST(paint_follows_draw_matrix) {
     CHECK(draw::filled_ellipse(b, r.offset(20, 10), texture(p, spoint16(20, 10))) == gfx_result::success);
     CHECK(test::near_pixels(a, b));
     const gradient_stop<gray> st[] = {{0, black}, {1, white}};
-    const linear_gradient lg(spoint16(0, 0), spoint16(40, 0), st);
+    const linear_gradient lg(srect16(0, 0, 40, 0), st);
     clear(a);
     clear(b);
     CHECK(draw::filled_ellipse(a, r, lg, matrix::create_translate(fixed16_16(20), fixed16_16(10))) == gfx_result::success);
-    CHECK(draw::filled_ellipse(b, r.offset(20, 10), linear_gradient(spoint16(20, 0), spoint16(60, 0), st)) == gfx_result::success);
+    CHECK(draw::filled_ellipse(b, r.offset(20, 10), linear_gradient(srect16(20, 0, 60, 0), st)) == gfx_result::success);
     CHECK(test::near_pixels(a, b));
     // a rotation turns the gradient with the shape: rotated a half turn about
     // the shape's center, dark and light swap sides
     clear(a);
     const matrix half = matrix::create_rotate(180, spoint16(60, 40));
-    CHECK(draw::filled_rounded_rectangle(a, srect16(20, 20, 99, 59), linear_gradient(spoint16(20, 0), spoint16(100, 0), st), 0, half) ==
+    CHECK(draw::filled_rounded_rectangle(a, srect16(20, 20, 99, 59), linear_gradient(srect16(20, 0, 100, 0), st), 0, half) ==
           gfx_result::success);
     CHECK(at(a, 25, 40) > 200);
     CHECK(at(a, 95, 40) < 55);
 #ifndef GFX_NO_FLOATING_POINT
     clear(b);
-    CHECK(draw::filled_rounded_rectangle(b, srect16(20, 20, 99, 59), linear_gradient(spoint16(20, 0), spoint16(100, 0), st), 0,
+    CHECK(draw::filled_rounded_rectangle(b, srect16(20, 20, 99, 59), linear_gradient(srect16(20, 0, 100, 0), st), 0,
                                          matrixr::create_rotate(3.14159265f, pointr(60, 40))) == gfx_result::success);
     int worst = 0;
     for (int y = 22; y < 58; ++y)
@@ -190,7 +190,7 @@ TEST(paint_linear_gradient) {
     static gbmp a;
     const gradient_stop<gray> st[] = {{0, black}, {1, white}};
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(spoint16(0, 0), spoint16(W, 0), st), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(srect16(0, 0, W, 0), st), 0) == gfx_result::success);
     save("paint_linear.bmp", a);
     // pixel x's center is at (x + 0.5) / W
     int worst = 0;
@@ -202,35 +202,35 @@ TEST(paint_linear_gradient) {
     CHECK(worst <= 2);
     // a diagonal: constant along the perpendicular
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(spoint16(0, 0), spoint16(60, 60), st), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(srect16(0, 0, 60, 60), st), 0) == gfx_result::success);
     for (int i = 0; i < 30; ++i) CHECK(iabs(int(at(a, 30 + i, 30 - i)) - int(at(a, 30, 30))) <= 1);
     // hard stops stay hard
     const gradient_stop<gray> hard[] = {{0, black}, {half_way, black}, {half_way, white}, {1, white}};
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(spoint16(0, 0), spoint16(W, 0), hard), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, H - 1), linear_gradient(srect16(0, 0, W, 0), hard), 0) == gfx_result::success);
     CHECK_EQ(int(at(a, W / 2 - 1, 10)), 0);
     CHECK_EQ(int(at(a, W / 2, 10)), 255);
     // repeat and reflect
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(spoint16(0, 0), spoint16(32, 0), st, spread_method::repeat), 0) ==
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(srect16(0, 0, 32, 0), st, spread_method::repeat), 0) ==
           gfx_result::success);
     for (int x = 0; x < 32; ++x) CHECK(iabs(int(at(a, x, 0)) - int(at(a, x + 64, 0))) <= 1);
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(spoint16(0, 0), spoint16(32, 0), st, spread_method::reflect), 0) ==
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(srect16(0, 0, 32, 0), st, spread_method::reflect), 0) ==
           gfx_result::success);
     for (int x = 0; x < 32; ++x) CHECK(iabs(int(at(a, x, 0)) - int(at(a, 63 - x, 0))) <= 1);
     // pad
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(spoint16(40, 0), spoint16(80, 0), st), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(srect16(40, 0, 80, 0), st), 0) == gfx_result::success);
     CHECK_EQ(int(at(a, 10, 0)), 0);
     CHECK_EQ(int(at(a, 120, 0)), 255);
     // degenerate ends: the last stop
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, 9, 9), linear_gradient(spoint16(5, 5), spoint16(5, 5), st), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, 9, 9), linear_gradient(srect16(5, 5, 5, 5), st), 0) == gfx_result::success);
     CHECK_EQ(int(at(a, 3, 3)), 255);
     // long gradients keep their precision
     clear(a);
-    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(spoint16(-20000, 0), spoint16(20000, 0), st), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 0), linear_gradient(srect16(-20000, 0, 20000, 0), st), 0) == gfx_result::success);
     CHECK(iabs(int(at(a, 0, 0)) - 128) <= 2);  // within half of one of 256 entries, plus rounding
 }
 
@@ -342,7 +342,7 @@ TEST(paint_pixel_types_and_palettes) {
     // translucent paint over 565 equals the translucent solid color
     const rgba32 half_red(255, 0, 0, 128);
     const gradient_stop<rgba32> st[] = {{0, half_red}, {1, half_red}};
-    CHECK(draw::filled_ellipse(a, srect16(10, 10, 100, 80), linear_gradient(spoint16(0, 0), spoint16(10, 0), st)) == gfx_result::success);
+    CHECK(draw::filled_ellipse(a, srect16(10, 10, 100, 80), linear_gradient(srect16(0, 0, 10, 0), st)) == gfx_result::success);
     CHECK(draw::filled_ellipse(b, srect16(10, 10, 100, 80), half_red) == gfx_result::success);
     int worst = 0;
     for (int y = 0; y < H; ++y)
@@ -358,7 +358,7 @@ TEST(paint_pixel_types_and_palettes) {
     using ega = indexed_pixel<4>;
     ega_palette<rgb_pixel<24>> pal;
     const gradient_stop<ega> est[] = {{0, ega(0)}, {1, ega(15)}};  // black to white
-    const linear_gradient<ega, ega_palette<rgb_pixel<24>>> eg({0, 0}, {W, 0}, est, 2, spread_method::pad, &pal);
+    const linear_gradient<ega, ega_palette<rgb_pixel<24>>> eg({0, 0, W, 0}, est, 2, spread_method::pad, &pal);
     a.fill(a.bounds(), rgb16(0, 0, 0));
     CHECK(draw::filled_rounded_rectangle(a, srect16(0, 0, W - 1, 3), eg, 0) == gfx_result::success);
     rgb16 l, r;
@@ -370,7 +370,7 @@ TEST(paint_pixel_types_and_palettes) {
     static static_bitmap<ega, W, 8, ega_palette<rgb_pixel<24>>> ib(&pal);
     ib.fill(ib.bounds(), ega(0));
     const gradient_stop<rgb_pixel<24>> gst[] = {{0, rgb_pixel<24>(0, 0, 0)}, {1, rgb_pixel<24>(255, 255, 255)}};
-    CHECK(draw::filled_rounded_rectangle(ib, srect16(0, 0, W - 1, 7), linear_gradient(spoint16(0, 0), spoint16(W, 0), gst), 0) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(ib, srect16(0, 0, W - 1, 7), linear_gradient(srect16(0, 0, W, 0), gst), 0) == gfx_result::success);
     ega e0, e1;
     (void)ib.point(point16(1, 3), &e0);
     (void)ib.point(point16(W - 2, 3), &e1);
@@ -465,7 +465,7 @@ TEST(paint_samplers) {
 // with it agree
 TEST(paint_gradient_as_source) {
     const gradient_stop<rgb16> st[] = {{0, rgb16(31, 0, 0)}, {half_way, rgb16(0, 63, 0)}, {1, rgb16(0, 0, 31)}};
-    const linear_gradient lg(spoint16(0, 0), spoint16(100, 40), st);
+    const linear_gradient lg(srect16(0, 0, 100, 40), st);
     CHECK(is_draw_source_v<linear_gradient<rgb16>>);
     // copying the gradient, painting with it, and a texture over it: the same
     static cbmp a, c, d;
@@ -504,7 +504,7 @@ TEST(paint_identical_with_any_cache) {
     const srect16 clip(10, 5, 110, 80);
     // stripes: hard stops, which the table leaves to exact per-pixel colors
     const gradient_stop<gray> stripes[] = {{0, black}, {three_tenths, black}, {three_tenths, white}, {half_way, white}, {half_way, gray(uint8_t(120))}, {1, black}};
-    const linear_gradient<gray> sg(spoint16(10, 0), spoint16(50, 20), stripes, spread_method::repeat);
+    const linear_gradient<gray> sg(srect16(10, 0, 50, 20), stripes, spread_method::repeat);
     for (int which = 0; which < 4; ++which) {
         auto drawit = [&](gbmp& dst, draw_cache& cache) {
             clear(dst);
@@ -536,7 +536,7 @@ TEST(paint_identical_with_any_cache) {
 // paints through shape clips and on strokes of every kind
 TEST(paint_clips_and_strokes) {
     const gradient_stop<gray> st[] = {{0, black}, {1, white}};
-    const linear_gradient lg(spoint16(0, 0), spoint16(W, H), st);
+    const linear_gradient lg(srect16(0, 0, W, H), st);
     static gbmp a, b;
     // a clipped paint is the paint times the clip's coverage: against a white
     // fill through the same clip, every pixel is at most the gradient's value
@@ -571,7 +571,7 @@ TEST(paint_any_paint) {
     static pbmp p;
     pattern(p);
     const gradient_stop<gray> st[] = {{0, black}, {half_way, white}, {1, gray(uint8_t(60))}};
-    const linear_gradient<gray> lg(spoint16(0, 0), spoint16(90, 30), st);
+    const linear_gradient<gray> lg(srect16(0, 0, 90, 30), st);
     const radial_gradient<gray> rg(spoint16(60, 40), 35, st, spread_method::reflect);
     const conic_gradient<gray> cg(spoint16(60, 40), 30, st);
     static gbmp a, b;
@@ -919,7 +919,7 @@ TEST(paint_straight_gradients) {
     for (int k = 0; k < 40; ++k) {
         const int n = 2 + k;
         const bool down = (k & 1) != 0;
-        const linear_gradient g = down ? linear_gradient(spoint16(0, 10), spoint16(0, int16_t(10 + n)), stops) : linear_gradient(spoint16(12, 0), spoint16(int16_t(12 + n), 0), stops);
+        const linear_gradient g = down ? linear_gradient(srect16(spoint16(0, 10), spoint16(0, int16_t(10 + n))), stops) : linear_gradient(srect16(spoint16(12, 0), spoint16(int16_t(12 + n), 0)), stops);
         draw_cache cache(default_allocator());
         for (draw_cache* c : {&cache, &draw_cache_none}) {
             b.clear(b.bounds());

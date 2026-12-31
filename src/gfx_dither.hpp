@@ -8,7 +8,7 @@
 /// result as they take any other:
 ///
 ///   draw::filled_ellipse(epd, r, dither(rgb_pixel<24>(200, 120, 40)));
-///   draw::filled_rectangle(epd, r, dither(linear_gradient(a, b, stops)));
+///   draw::filled_rectangle(epd, r, dither(linear_gradient(r, stops)));
 ///   draw::copy(epd, spoint16(0, 0), dither(photo));
 ///   draw::copy(epd, spoint16(0, 0), dither<dither_mode::floyd_steinberg>(photo), cache);
 ///
@@ -572,12 +572,22 @@ struct span_renderer_select<Destination, dithered_paint<Paint, Mode>, void> {
 };
 
 template <typename Destination, typename Source, dither_mode Mode, typename Transform, typename Clip>
-gfx_result copy_dithered(Destination& destination, const coord_point& location, const dithered_paint<Source, Mode>& source, const rect16& source_rect, const Transform& xform,
+gfx_result copy_dithered(Destination& destination, const coord_point& at, const dithered_paint<Source, Mode>& source, const source_area& source_rect, copy_mode mode, uint8_t opacity, const Transform& xform,
                          resample_mode interpolation, draw_cache* cache, const Clip& clip) {
     static_assert(is_draw_source_v<Source>, "copy() takes a dithered draw source, such as a bitmap; draw a shape to fill it with another paint");
     const Source& src = source.paint;
-    const rect16 sr = source_rect.normalize().crop(src.bounds());
-    if (!sr.intersects(src.bounds())) return gfx_result::success;
+    if constexpr (Source::pixel_type::has_alpha && !is_opaque_source_v<Source>) {
+        if (mode == copy_mode::replace) {
+            // (as copy_raster does)
+            const opaque_source<Source> os{src};
+            return copy_dithered(destination, at, dither<Mode>(os, source.edges), source_rect, copy_mode::blend, uint8_t(255), xform, interpolation, cache, clip);
+        }
+    }
+    if (mode == copy_mode::replace) opacity = 255;
+    if (opacity == 0) return gfx_result::success;
+    rect16 sr;
+    if (!source_rect.crop(src.bounds(), &sr)) return gfx_result::success;
+    const coord_point location = copy_moved(at, source_rect, sr);
     coord_rect dr;
     if (!copy_landing(location, int32_t(sr.width()), int32_t(sr.height()), &dr)) return gfx_result::success;
     const scalar_point offset(fixed16_16::from_raw(int32_t(uint32_t(location.x.raw - int32_t(sr.x1) * raster_one) << 8)),
@@ -585,57 +595,38 @@ gfx_result copy_dithered(Destination& destination, const coord_point& location, 
     if constexpr (!is_same_v<Transform, identity_matrix>) {
         srect16 snapped;
         if (copy_snap_bounds(make_raster_xform(xform), dr, &snapped)) {
-            return raster_draw(destination, rounded_rectangle_edges(snapped, corner_radii()), dither<Mode>(copy_texture(src, offset, xform, interpolation, uint8_t(255)), source.edges),
+            return raster_draw(destination, rounded_rectangle_edges(snapped, corner_radii()), dither<Mode>(copy_texture(src, offset, xform, interpolation, opacity), source.edges),
                                fill_rule::non_zero, identity_matrix(), cache, clip);
         }
     }
-    return raster_draw(destination, rounded_rectangle_edges(dr, corner_radii()), dither<Mode>(texture<Source>(src, offset, spread_method::pad, interpolation, uint8_t(255)), source.edges),
+    return raster_draw(destination, rounded_rectangle_edges(dr, corner_radii()), dither<Mode>(texture<Source>(src, offset, spread_method::pad, interpolation, opacity), source.edges),
                        fill_rule::non_zero, xform, cache, clip);
 }
+// draw::copy() of dither(source): it takes all that any other copy does
+template <typename Paint, dither_mode Mode>
+struct dithered_copier<dithered_paint<Paint, Mode>> {
+    template <typename Destination, typename Transform, typename Clip>
+    static gfx_result copy(Destination& destination, const coord_point& location, const dithered_paint<Paint, Mode>& source, const source_area& source_rect, copy_mode mode,
+                           uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache* cache, const Clip& clip) {
+        return copy_dithered(destination, location, source, source_rect, mode, opacity, xform, interpolation, cache, clip);
+    }
+};
+// false for whatever it's given, so a static_assert waits for the call
+template <typename T>
+inline constexpr bool dither_rect_unclear_v = !is_same_v<T, T>;
 }  // namespace helpers
 
 namespace draw {
-/// @brief Copies a dithered source: copy(dst, location, dither(photo)). Its alpha blends.
-/// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type (a fraction resamples)
-/// @param source the source, from dither()
-/// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
-/// @return the result of the draw
-template <typename Destination, typename Source, dither_mode Mode, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const coord_point& location, const dithered_paint<Source, Mode>& source,
-                                                                   const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::copy_dithered(destination, location, source, source.paint.bounds(), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), clip);
+/// @cond
+// A rectangle after dither(source) was the clip in gfx 3.1, and in every other copy it's the part of the
+// source. So that no program changes what it does without a word, say which.
+template <typename Location = spoint16, typename Destination, typename Source, dither_mode Mode>
+helpers::enable_if_t<helpers::is_point_v<Location>, gfx_result> copy(Destination&, const Location&, const dithered_paint<Source, Mode>&, const source_area&) {
+    static_assert(helpers::dither_rect_unclear_v<Destination>,
+                  "is that rectangle the clip, or the part of the source? For the clip: copy(destination, location, source, copy_mode::blend, clip). For the part of the source: copy(destination, location, source, source_rect, copy_mode::blend)");
+    return gfx_result::invalid_argument;
 }
-/// @brief Copies a dithered source with a draw cache, which floyd_steinberg needs.
-/// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type (a fraction resamples)
-/// @param source the source, from dither()
-/// @param cache scratch memory for the draw
-/// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Destination, typename Source, dither_mode Mode, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const coord_point& location, const dithered_paint<Source, Mode>& source,
-                                                                   draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::copy_dithered(destination, location, source, source.paint.bounds(), identity_matrix(), resample_mode::automatic, &cache, clip);
-}
-/// @brief Copies a rectangle of a dithered source through a transform.
-/// @param destination the draw destination
-/// @param location where the rectangle's top left lands, before the transform
-/// @param source the source, from dither()
-/// @param source_rect the part of the source to copy
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample
-/// @param cache scratch memory for the draw (draw_cache_none for none)
-/// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Destination, typename Source, dither_mode Mode, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> copy(Destination& destination, const coord_point& location,
-                                                                                                  const dithered_paint<Source, Mode>& source, const rect16& source_rect,
-                                                                                                  const Transform& xform, resample_mode interpolation, draw_cache& cache,
-                                                                                                  const Clip& clip = Clip()) {
-    return helpers::copy_dithered(destination, location, source, source_rect, xform, interpolation, &cache, clip);
-}
+/// @endcond
 }  // namespace draw
 }  // namespace gfx
 #endif  // GFX_DITHER_HPP

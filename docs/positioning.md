@@ -16,7 +16,7 @@ Points, sizes, rectangles and paths say where things go. They're templates over 
 
 "Real" is `float`, and an `r` on the end of a name in GFX always means that.
 
-Drawing uses the signed ones, since a shape can start off the edge. A target's own dimensions, and rectangles within a source, are unsigned. Convert with a cast: `(srect16)bmp.bounds()`.
+Signed ones are the usual choice for drawing, since a shape can start off the edge. A target's own dimensions are unsigned. **Every draw takes any of them, for any point, rectangle, path or clip**, so `bmp.bounds()` can be passed as it is. To convert one yourself, use a cast: `(srect16)bmp.bounds()`.
 
 As with [pixels](pixels.md#1.2), a plain verb returns a changed copy and an `_in_place` one changes the object.
 
@@ -101,6 +101,9 @@ The [anti-aliased draws](drawing.md) place things more finely than a pixel. Rath
 | --- | --- | --- |
 | `coord` | a width, a radius, a position | 24.8 fixed point |
 | `coord_point`, `coord_rect`, `coord_path` | any point, rectangle or path | 24.8 |
+| `pixel_point`, `pixel_rect` | any point or rectangle, for what works in whole pixels: the `fast_` draws, text and clips | whole pixels: the nearest |
+| `source_area` | any rectangle, for the part of a source to copy. It can go past the source's edges | whole pixels: the nearest |
+| `scalar_rect` | any rectangle, for the two ends of a `linear_gradient` | 16.16 |
 | `corner_radii` | one radius, or a size with two | 24.8 |
 | `scalar`, `scalar_point` | matrix terms, scales, gradient points | 16.16 |
 | `angle` | degrees, clockwise from east (3 o'clock) | 16.16 |

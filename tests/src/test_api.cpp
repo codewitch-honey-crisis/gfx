@@ -248,7 +248,7 @@ TEST(geometry_points_and_clear) {
     CHECK(b.move_to({10, 10}) == gfx_result::success && b.line_to(spoint16(50, 12)) == gfx_result::success && b.quad_to({60, 20}, {50, 30}) == gfx_result::success);
     CHECK(b.smooth_quad_to({5, 6}, false) == gfx_result::success && b.cubic_to({40, 40}, {30, 40}, {20, 50}) == gfx_result::success);
     CHECK(b.smooth_cubic_to({12, 40}, pointfx(fixed24_8(12), fixed24_8(30))) == gfx_result::success && b.arc_to(9, 9, 0, false, true, {10, 14}) == gfx_result::success && b.close() == gfx_result::success);
-    CHECK(b.ellipse({30, 25}, 9, 6) == gfx_result::success && b.circle({20, 20}, 4) == gfx_result::success && b.line({3, 3}, {9, 4}) == gfx_result::success);
+    CHECK(b.ellipse({30, 25}, 9, 6) == gfx_result::success && b.circle({20, 20}, 4) == gfx_result::success && b.line({3, 3, 9, 4}) == gfx_result::success);
     CHECK_EQ(a.size(), b.size());
     // filled_path() takes a geometry, and any other edge source
     static_bitmap<gsc_pixel<8>, 64, 64> x, y;
@@ -331,7 +331,7 @@ TEST(one_draw_cache) {
         auto& to = i ? b : a;
         auto draws = [&](auto&&... with) {
             CHECK(draw::shadow(to, srect16(10, 10, 80, 60), rgba_pixel<32>(0, 0, 0, 90), 6, shadow_style({0, 3}, 8), with...) == gfx_result::success);
-            CHECK(draw::filled_rounded_rectangle(to, srect16(10, 10, 80, 60), linear_gradient({10, 10}, {80, 60}, stops), 6, with...) == gfx_result::success);
+            CHECK(draw::filled_rounded_rectangle(to, srect16(10, 10, 80, 60), linear_gradient({10, 10, 80, 60}, stops), 6, with...) == gfx_result::success);
             CHECK(draw::ellipse(to, srect16(20, 20, 70, 50), color<rgb16>::white, 3, with...) == gfx_result::success);
         };
         if (i) draws(cache);

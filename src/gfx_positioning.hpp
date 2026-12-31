@@ -974,7 +974,159 @@ struct coord_rect final {
     }
 };
 
-/// @brief Corner radii as the anti-aliased draws take them, in 24.8. It
+/// @brief Two points in 16.16, held as a rectangle's corners, as linear_gradient
+/// takes them. It converts implicitly from a rectangle of any coordinate type.
+/// The corners are used exactly as given: the order is kept, so (x1, y1) can be
+/// to the right of (x2, y2) or below it, and nothing is moved to pixel centers.
+struct scalar_rect final {
+    /// @brief The first x coordinate.
+    scalar x1;
+    /// @brief The first y coordinate.
+    scalar y1;
+    /// @brief The second x coordinate.
+    scalar x2;
+    /// @brief The second y coordinate.
+    scalar y2;
+    /// @brief Both points at the origin.
+    constexpr scalar_rect() : x1(), y1(), x2(), y2() {}
+    /// @brief A rectangle from its corners.
+    /// @param x1_ the first x coordinate
+    /// @param y1_ the first y coordinate
+    /// @param x2_ the second x coordinate
+    /// @param y2_ the second y coordinate
+    constexpr scalar_rect(scalar x1_, scalar y1_, scalar x2_, scalar y2_) : x1(x1_), y1(y1_), x2(x2_), y2(y2_) {}
+    /// @brief A rectangle of any coordinate type.
+    /// @param rect the rectangle
+    template <typename T>
+    constexpr scalar_rect(const rectx<T>& rect) : x1(rect.x1), y1(rect.y1), x2(rect.x2), y2(rect.y2) {}
+};
+
+namespace helpers {
+// the nearest whole pixel to a 24.8 coordinate (as an explicit conversion rounds), saturated
+constexpr int16_t coord_nearest(int32_t raw) {
+    raw = (raw + 128) >> 8;
+    return int16_t(raw < -32768 ? -32768 : raw > 32767 ? 32767 : raw);
+}
+template <typename T>
+constexpr int16_t whole_pixel(T v) {
+    if constexpr (is_same_v<T, int16_t>) return v;
+    else return coord_nearest(coord(v).raw);
+}
+}  // namespace helpers
+
+/// @brief A point as the draws that work in whole pixels take it. It converts
+/// implicitly from a point of any coordinate type, as coord_point does. A
+/// fraction goes to the nearest pixel, and what doesn't fit is saturated.
+struct pixel_point final {
+    /// @brief The x coordinate.
+    int16_t x;
+    /// @brief The y coordinate.
+    int16_t y;
+    /// @brief The origin.
+    constexpr pixel_point() : x(0), y(0) {}
+    /// @brief A point from its coordinates.
+    /// @param x_ the x coordinate
+    /// @param y_ the y coordinate
+    constexpr pixel_point(coord x_, coord y_) : x(helpers::coord_nearest(x_.raw)), y(helpers::coord_nearest(y_.raw)) {}
+    /// @brief A point of any coordinate type.
+    /// @param point the point
+    template <typename T>
+    constexpr pixel_point(const pointx<T>& point) : x(helpers::whole_pixel(point.x)), y(helpers::whole_pixel(point.y)) {}
+    /// @brief A point in 24.8.
+    /// @param point the point
+    constexpr pixel_point(const coord_point& point) : pixel_point(point.x, point.y) {}
+    /// @brief This as an spoint16.
+    /// @return the point
+    constexpr operator spoint16() const { return spoint16(x, y); }
+};
+
+/// @brief A rectangle as the draws that work in whole pixels take it. It
+/// converts implicitly from a rectangle of any coordinate type, as coord_rect
+/// does. A fraction goes to the nearest pixel, and what doesn't fit is saturated.
+struct pixel_rect final {
+    /// @brief The first x coordinate.
+    int16_t x1;
+    /// @brief The first y coordinate.
+    int16_t y1;
+    /// @brief The second x coordinate.
+    int16_t x2;
+    /// @brief The second y coordinate.
+    int16_t y2;
+    /// @brief The pixel at the origin.
+    constexpr pixel_rect() : x1(0), y1(0), x2(0), y2(0) {}
+    /// @brief A rectangle from its corners.
+    /// @param x1_ the first x coordinate
+    /// @param y1_ the first y coordinate
+    /// @param x2_ the second x coordinate
+    /// @param y2_ the second y coordinate
+    constexpr pixel_rect(coord x1_, coord y1_, coord x2_, coord y2_)
+        : x1(helpers::coord_nearest(x1_.raw)), y1(helpers::coord_nearest(y1_.raw)), x2(helpers::coord_nearest(x2_.raw)), y2(helpers::coord_nearest(y2_.raw)) {}
+    /// @brief A rectangle of any coordinate type.
+    /// @param rect the rectangle
+    template <typename T>
+    constexpr pixel_rect(const rectx<T>& rect)
+        : x1(helpers::whole_pixel(rect.x1)), y1(helpers::whole_pixel(rect.y1)), x2(helpers::whole_pixel(rect.x2)), y2(helpers::whole_pixel(rect.y2)) {}
+    /// @brief A rectangle in 24.8.
+    /// @param rect the rectangle
+    constexpr pixel_rect(const coord_rect& rect) : pixel_rect(rect.x1, rect.y1, rect.x2, rect.y2) {}
+    /// @brief This as an srect16.
+    /// @return the rectangle
+    constexpr operator srect16() const { return srect16(x1, y1, x2, y2); }
+    /// @brief This with its corners in order.
+    /// @return the rectangle, with x1 <= x2 and y1 <= y2
+    [[nodiscard]] constexpr srect16 normalize() const { return srect16(x1, y1, x2, y2).normalize(); }
+};
+
+/// @brief The part of a source that draw::copy() copies. It converts implicitly
+/// from a rectangle of any coordinate type; its corners can be in any order, and
+/// it can go past the source's edges on any side. Whole pixels: a fraction goes
+/// to the nearest one.
+struct source_area final {
+    /// @brief The left.
+    int32_t x1;
+    /// @brief The top.
+    int32_t y1;
+    /// @brief The right (inclusive).
+    int32_t x2;
+    /// @brief The bottom (inclusive).
+    int32_t y2;
+    /// @brief A rectangle from its corners.
+    /// @param x1_ the first x coordinate
+    /// @param y1_ the first y coordinate
+    /// @param x2_ the second x coordinate
+    /// @param y2_ the second y coordinate
+    constexpr source_area(int32_t x1_, int32_t y1_, int32_t x2_, int32_t y2_)
+        : x1(x1_ < x2_ ? x1_ : x2_), y1(y1_ < y2_ ? y1_ : y2_), x2(x1_ < x2_ ? x2_ : x1_), y2(y1_ < y2_ ? y2_ : y1_) {}
+    /// @brief A rectangle of any coordinate type.
+    /// @param rect the rectangle
+    template <typename T>
+    constexpr source_area(const rectx<T>& rect) : source_area(whole(rect.x1), whole(rect.y1), whole(rect.x2), whole(rect.y2)) {}
+    /// @brief A rectangle in 24.8.
+    /// @param rect the rectangle
+    constexpr source_area(const coord_rect& rect) : source_area(whole(rect.x1), whole(rect.y1), whole(rect.x2), whole(rect.y2)) {}
+
+    /// @cond
+    // the part of it in bounds: false if there's none
+    bool crop(const rect16& bounds, rect16* out_rect) const {
+        if (bounds.x1 > bounds.x2 || bounds.y1 > bounds.y2) return false;
+        if (x1 > int32_t(bounds.x2) || y1 > int32_t(bounds.y2) || x2 < int32_t(bounds.x1) || y2 < int32_t(bounds.y1)) return false;
+        *out_rect = rect16(x1 < int32_t(bounds.x1) ? bounds.x1 : uint16_t(x1), y1 < int32_t(bounds.y1) ? bounds.y1 : uint16_t(y1),
+                           x2 > int32_t(bounds.x2) ? bounds.x2 : uint16_t(x2), y2 > int32_t(bounds.y2) ? bounds.y2 : uint16_t(y2));
+        return true;
+    }
+
+   private:
+    template <typename T>
+    static constexpr int32_t whole(T v) {
+        if constexpr (helpers::is_same_v<T, coord>) return (v.raw + 128) >> 8;
+        else if constexpr (!helpers::is_integer_like_v<T>) return (coord(v).raw + 128) >> 8;
+        else if constexpr (sizeof(T) < 4) return int32_t(v);
+        else return v > T(65536) ? int32_t(65536) : T(-1) < T(0) && v < T(-65536) ? int32_t(-65536) : int32_t(v);
+    }
+    /// @endcond
+};
+
+/// @brief Corner radii as the draws take them, in 24.8. It
 /// converts implicitly from one radius (an integer, a math::fixed or a float)
 /// or a size of any coordinate type (horizontal and vertical).
 struct corner_radii final {
@@ -1125,6 +1277,42 @@ struct path_traits<pointx<T>[N]> {
 // a path or an array of points (which the draws take as a polygon or a polyline)
 template <typename T>
 constexpr bool is_path_v = path_traits_v<T>;
+
+// a path of any coordinate type, read as whole pixels
+template <typename Path>
+struct pixel_path final {
+    const Path& path;
+    size_t size() const { return path.size(); }
+    bool empty() const { return path.size() == 0; }
+    spoint16 operator[](size_t index) const { return pixel_point(path[index]); }
+    srect16 bounds() const {
+        if (empty()) return srect16(0, 0, 0, 0);
+        const spoint16 first = (*this)[0];
+        srect16 r(first.x, first.y, first.x, first.y);
+        for (size_t i = 1; i < size(); ++i) {
+            const spoint16 p = (*this)[i];
+            if (p.x < r.x1) r.x1 = p.x;
+            if (p.x > r.x2) r.x2 = p.x;
+            if (p.y < r.y1) r.y1 = p.y;
+            if (p.y > r.y2) r.y2 = p.y;
+        }
+        return r;
+    }
+};
+// gives draw a path whose points are spoint16: the path itself when they are already
+template <typename PointT, memory_space Space, typename Draw>
+gfx_result with_pixel_path(const basic_path<PointT, Space>& path, const Draw& draw) {
+    if constexpr (is_same_v<remove_const_t<PointT>, spoint16>) return draw(basic_path<const spoint16, Space>(path));
+    else return draw(pixel_path<basic_path<PointT, Space>>{path});
+}
+template <typename Draw>
+gfx_result with_pixel_path(const coord_path& path, const Draw& draw) {
+    return draw(pixel_path<coord_path>{path});
+}
+template <typename T, size_t N, typename Draw>
+gfx_result with_pixel_path(const pointx<T> (&points)[N], const Draw& draw) {
+    return with_pixel_path(const_pathx<T>(points), draw);
+}
 }  // namespace helpers
 
 // The constants for gfx's coordinate types, specialized so clang folds them

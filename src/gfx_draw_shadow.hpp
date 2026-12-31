@@ -481,7 +481,7 @@ template <typename Destination, typename Source, typename Paint, typename Clip =
 helpers::enable_if_t<helpers::is_edge_source_v<Source> && helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const Source& shape,
                                                                                                                 Paint paint, const shadow_style& style,
                                                                                                                 const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::shadow_draw(destination, shape, paint, style, helpers::draw_scratch(scratch), clip);
+    return helpers::shadow_draw(destination, shape, paint, style, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief shadow() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -495,7 +495,7 @@ template <typename Destination, typename Source, typename Paint, typename Clip =
 helpers::enable_if_t<helpers::is_edge_source_v<Source> && helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const Source& shape,
                                                                                                                 Paint paint, const shadow_style& style,
                                                                                                                 draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::shadow_draw(destination, shape, paint, style, &cache, clip);
+    return helpers::shadow_draw(destination, shape, paint, style, &cache, helpers::clip_arg(clip));
 }
 /// @brief Draws the shadow of a rectangle, as filled_rectangle() would draw it.
 /// @param destination the draw destination
@@ -508,7 +508,7 @@ helpers::enable_if_t<helpers::is_edge_source_v<Source> && helpers::is_draw_clip_
 template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const coord_rect& bounds, Paint paint, const shadow_style& style,
                                                                        const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, corner_radii()), paint, style, helpers::draw_scratch(scratch), clip);
+    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, corner_radii()), paint, style, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief The shadow of a rectangle, with a draw cache.
 /// @param destination the draw destination
@@ -521,7 +521,7 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destinati
 template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const coord_rect& bounds, Paint paint, const shadow_style& style,
                                                                        draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, corner_radii()), paint, style, &cache, clip);
+    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, corner_radii()), paint, style, &cache, helpers::clip_arg(clip));
 }
 /// @brief Draws the shadow of a rounded rectangle, as filled_rounded_rectangle()
 /// would draw it. A spread grows the corners with the box, as CSS does; square
@@ -537,7 +537,7 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destinati
 template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii,
                                                                        const shadow_style& style, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, radii), paint, style, helpers::draw_scratch(scratch), clip);
+    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, radii), paint, style, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief The shadow of a rounded rectangle, with a draw cache.
 /// @param destination the draw destination
@@ -551,7 +551,7 @@ helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destinati
 template <typename Destination, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_draw_clip_v<Clip>, gfx_result> shadow(Destination& destination, const coord_rect& bounds, Paint paint, corner_radii radii,
                                                                        const shadow_style& style, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, radii), paint, style, &cache, clip);
+    return helpers::shadow_draw(destination, rounded_rectangle_edges(bounds, radii), paint, style, &cache, helpers::clip_arg(clip));
 }
 }  // namespace draw
 /// @brief What to redraw when a shape's shadow changes: the rectangle around every pixel

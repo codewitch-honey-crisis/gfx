@@ -305,7 +305,8 @@ class shape_renderer final : public vector_image_sink, private raster_image_sink
         m_clip_rule = rule;
         return gfx_result::success;
     }
-    gfx_result picture(const vector_picture& picture, const coord_point& from, const coord_point& to, uint8_t opacity) override {
+    gfx_result picture(const vector_picture& picture, const coord_rect& part, uint8_t opacity) override {
+        const coord_point from(part.x1, part.y1), to(part.x2, part.y2);
         const size16 whole = picture.dimensions();
         m_opacity = uint8_t(helpers::div255(uint32_t(opacity) * m_draw.opacity));
         if (m_hidden || whole.width == 0 || whole.height == 0 || m_opacity == 0) return gfx_result::success;

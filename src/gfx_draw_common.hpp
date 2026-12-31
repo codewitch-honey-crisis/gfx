@@ -22,11 +22,25 @@ enum struct fill_rule {
 struct no_clip final {};
 
 namespace helpers {
-// a clip a draw::fast_ routine takes: none, or a rectangle
+// a clip a draw::fast_ routine takes: none, or a rectangle of any coordinate type
 template <typename T>
 struct is_rect_clip {
-    static constexpr bool value = is_same_v<T, no_clip> || is_same_v<T, srect16>;
+    static constexpr bool value = is_same_v<T, no_clip> || is_same_v<T, coord_rect> || is_same_v<T, pixel_rect>;
 };
+template <typename T>
+struct is_rect_clip<rectx<T>> {
+    static constexpr bool value = true;
+};
+// A draw's clip argument, as everything under draw:: has it: no_clip, an srect16
+// or a shape_clip. (A rectangle of another type is converted, so it lasts as long
+// as the call it's made in.)
+template <typename Clip>
+GFX_FORCE_INLINE const Clip& clip_arg(const Clip& clip) { return clip; }
+GFX_FORCE_INLINE const srect16& clip_arg(const srect16& clip) { return clip; }
+template <typename T>
+GFX_FORCE_INLINE srect16 clip_arg(const rectx<T>& clip) { return pixel_rect(clip); }
+GFX_FORCE_INLINE srect16 clip_arg(const coord_rect& clip) { return pixel_rect(clip); }
+GFX_FORCE_INLINE srect16 clip_arg(const pixel_rect& clip) { return clip; }
 template <typename T>
 inline constexpr bool is_rect_clip_v = is_rect_clip<T>::value;
 // a clip an anti-aliased draw takes: none, a rectangle, or a shape_clip

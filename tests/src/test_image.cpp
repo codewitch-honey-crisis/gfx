@@ -333,7 +333,7 @@ TEST(image_same_as_a_copy) {
             a.clear(a.bounds());
             b.clear(b.bounds());
             CHECK(draw::image(a, spoint16(5, 3), dither(o.img), m, resample_mode::bilinear, cache) == gfx_result::success);
-            CHECK(draw::copy(b, spoint16(5, 3), dither(src), src.bounds(), m, resample_mode::bilinear, cache) == gfx_result::success);
+            CHECK(draw::copy(b, spoint16(5, 3), dither(src), src.bounds(), copy_mode::blend, m, resample_mode::bilinear, cache) == gfx_result::success);
             CHECK(memcmp(g_1, g_2, W * H / 8) == 0);
         }
         // a float matrix, a fraction, an opacity
@@ -361,7 +361,7 @@ TEST(image_same_as_a_copy) {
         CHECK(draw::image(c, spoint16(3, 2), fs, matrix::identity, resample_mode::automatic, cache) == gfx_result::success);
         CHECK(draw::copy(d, spoint16(3, 2), dither<dither_mode::floyd_steinberg>(src), cache) == gfx_result::success);
         CHECK(memcmp(g_1, g_2, W * H / 8) == 0);
-        CHECK(draw::image(c, spoint16(3, 2), fs) == gfx_result::out_of_memory);
+        CHECK(draw::image(c, spoint16(3, 2), fs, no_clip(), no_allocator()) == gfx_result::out_of_memory);
         CHECK(draw::image(c, spoint16(3, 2), fs, matrix::create_rotate(10), resample_mode::automatic, cache) == gfx_result::not_supported);
     }
 }

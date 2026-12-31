@@ -493,7 +493,7 @@ TEST(vector_text_output_images) {
     save("out/text_ttf_sizes.bmp");
     // painted, stroked, through a matrix, and as a clip
     const gradient_stop<rgb> stops[] = {{ufixed16_16(0), rgb(220, 30, 60)}, {ufixed16_16(1), rgb(30, 60, 220)}};
-    const linear_gradient ramp(spoint16(0, 0), spoint16(319, 0), stops);
+    const linear_gradient ramp(srect16(0, 0, 319, 0), stops);
     CHECK(draw::text(b, srect16(8, 0, 319, 60), text_info("Gradient", f.ttf, f.ttf.em_size(36)), line, ramp, scratch) == gfx_result::success);
     CHECK(draw::text(b, srect16(40, 100, 319, 150), text_info("Rotated text", f.otf, f.otf.em_size(30)), line, ink, matrix::create_rotate(-9, spoint16(160, 110)),
                      resample_mode::automatic, scratch) == gfx_result::success);

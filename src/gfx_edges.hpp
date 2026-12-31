@@ -337,7 +337,7 @@ inline shape_clip<edge_view> clip_to(const edge_list& list, fill_rule rule = fil
 /// @param rule how the clip shape's overlapping areas are decided
 /// @param rect a clipping rectangle as well, in destination coordinates
 /// @return the clip, to pass as a draw's clip argument
-inline shape_clip<edge_view> clip_to(const edge_list& list, fill_rule rule, const srect16& rect) { return clip_to(list.view(), rule, rect); }
+inline shape_clip<edge_view> clip_to(const edge_list& list, fill_rule rule, const pixel_rect& rect) { return clip_to(list.view(), rule, rect); }
 /// @brief transform() for kept edges.
 /// @param list the edges (they must outlive the result, unchanged)
 /// @param xform the transform

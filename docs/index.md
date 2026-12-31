@@ -26,7 +26,7 @@ int main() {
     // a gradient over all of it
     using ink = color<rgb_pixel<16>>;
     const gradient_stop<rgb_pixel<16>> sky[] = {{0.0f, ink::midnight_blue}, {1.0f, ink::dark_slate_blue}};
-    draw::filled_rectangle(bmp, bmp.bounds(), linear_gradient(point16(0, 0), point16(0, 180), sky));
+    draw::filled_rectangle(bmp, bmp.bounds(), linear_gradient(rect16(0, 0, 0, 180), sky));
 
     // a card, with a shadow under it
     const srect16 card = srect16(0, 0, 259, 109).center(srect16(bmp.bounds()));

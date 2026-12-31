@@ -12,7 +12,7 @@ A clip limits a draw to part of the destination. It's the last argument of the d
 
 ## 7.1 Clipping to a rectangle
 
-Pass an `srect16`. It's in the destination's coordinates, and both corners are inside it. Every draw takes one:
+Pass a rectangle of any coordinate type. It's in the destination's coordinates, and both corners are inside it. It cuts at whole pixels, so a fraction goes to the nearest one: for a smooth edge, use a [clip shape](#7.2). Every draw takes one:
 
 ```cpp
 using ink = color<rgb_pixel<16>>;
@@ -24,7 +24,7 @@ draw::text(dst, srect16(40, 40, 400, 80), text_info("A long line of text", face,
 
 It costs nothing, and usually saves: rows and pieces of a shape outside it are skipped, text lines out of view aren't laid out glyph by glyph, and an image isn't decoded past the last row that shows. **When you redraw part of a screen, pass that part as the clip**, rather than drawing everything and copying less.
 
-The clip is taken by reference, so there's no null to pass. For a clip that's optional at run time, use one the size of the destination, `srect16(dst.bounds())`.
+The clip is taken by reference, so there's no null to pass. For a clip that's optional at run time, use one the size of the destination, `dst.bounds()`.
 
 <a name="7.2"></a>
 

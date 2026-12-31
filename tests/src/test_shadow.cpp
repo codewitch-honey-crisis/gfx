@@ -299,7 +299,7 @@ TEST(shadow_paints_and_destinations) {
     const srect16 r(40, 30, 119, 79);
     const shadow_style s({2, 4}, 10);
     static const gradient_stop<rgb24> stops[] = {{0, rgb24(255, 0, 0)}, {1, rgb24(0, 0, 255)}};
-    const linear_gradient ramp(spoint16(20, 0), spoint16(140, 0), stops);
+    const linear_gradient ramp(srect16(20, 0, 140, 0), stops);
     bitmap<rgb24> b(k_dim, g_1), c(k_dim, g_2);
     for (int way = 0; way < 2; ++way) {
         const auto draw = [&](bitmap<rgb24>& d, draw_cache& m) {

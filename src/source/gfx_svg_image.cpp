@@ -498,7 +498,7 @@ struct svg_image_decoder::run final {
         : d(decoder), sink(out), alloc(*decoder.m_alloc), first(*decoder.m_stream, text_location(1, 1, 0, 0)), now_reading(&first), status(gfx_result::success), source(from::nowhere), p(""), p_end(nullptr), half_unit(false),
           styles(), kept(nullptr), rules(nullptr), last_rule(nullptr), gradients(nullptr), stops(), chars(), pieces(), jumps(), fresh(nullptr), fresh_photo(nullptr), clips(nullptr), clipping(nullptr), clipped(nullptr), clipped_place(), replays(0), e(0), view_width(0), view_height(0),
           side(1), shape(*decoder.m_alloc), fineness(0), placed(), placed_fineness(0), any_placed(false), pen_x(0), pen_y(0), pen_face(nullptr), pen_glyph(0), pen_size(0), spaced(true),
-          space_due(false), linear({}, {}, nullptr, 0), radial({}, 0, nullptr, 0), dash{} {}
+          space_due(false), linear({}, nullptr, 0), radial({}, 0, nullptr, 0), dash{} {}
     run(const run&) = delete;
     run& operator=(const run&) = delete;
     ~run() {
@@ -1715,7 +1715,7 @@ struct svg_image_decoder::run final {
             radial.opacity = alpha;
             return use(radial);
         }
-        linear = linear_gradient<rgba>({coordinate(v[0]), coordinate(v[1])}, {coordinate(v[2]), coordinate(v[3])}, colors, count, spread);
+        linear = linear_gradient<rgba>({coordinate(v[0]), coordinate(v[1]), coordinate(v[2]), coordinate(v[3])}, colors, count, spread);
         linear.transform = m;
         linear.opacity = alpha;
         return use(linear);
@@ -2057,7 +2057,7 @@ struct svg_image_decoder::run final {
                 if (!cut(s)) return false;
                 place(m, 0);
                 // (a damaged one shows as far as it goes)
-                const gfx_result r = sink->picture(*e.image, from, to, s.opacity);
+                const gfx_result r = sink->picture(*e.image, coord_rect(from.x, from.y, to.x, to.y), s.opacity);
                 if (r != gfx_result::invalid_format && r != gfx_result::io_error && r != gfx_result::not_supported && !keep(r)) return false;
             }
         }

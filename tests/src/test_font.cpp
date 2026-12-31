@@ -482,7 +482,7 @@ TEST(text_draws_agree) {
     CHECK(outside == 0 && total(g_a) > 0);
     // a gradient runs across the whole text
     const gradient_stop<gray> stops[] = {{ufixed16_16(0), gray(uint8_t(40))}, {ufixed16_16(1), white}};
-    linear_gradient ramp(spoint16(0, 0), spoint16(159, 0), stops);
+    linear_gradient ramp(srect16(0, 0, 159, 0), stops);
     clear(g_a);
     clear(g_b);
     CHECK(draw::text(g_a, r, text_info("MMMMMMMM", fw, 20), default_text_layout(), ramp) == gfx_result::success);
@@ -766,7 +766,7 @@ TEST(text_output_images) {
     }
     // a gradient across a paragraph, and text through a rotation
     const gradient_stop<rgb> stops[] = {{ufixed16_16(0), rgb(220, 30, 60)}, {ufixed16_16(1), rgb(30, 60, 220)}};
-    const linear_gradient ramp(spoint16(0, 0), spoint16(319, 0), stops);
+    const linear_gradient ramp(srect16(0, 0, 319, 0), stops);
     CHECK(draw::text(b, srect16(10, 8, 309, 90), text_info("One gradient runs across all of the text, from its first glyph to its last.", vlw, 24),
                      default_text_layout(), ramp) == gfx_result::success);
     CHECK(draw::text(b, srect16(60, 140, 299, 199), text_info("Through a matrix", vlw, 28), default_text_layout(), ink,

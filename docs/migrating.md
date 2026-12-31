@@ -54,6 +54,15 @@ draw::filled_rounded_rectangle(dst, r, ink::teal, 8, cache, window);
 draw::filled_rounded_rectangle(dst, r, ink::teal, 8, window);
 ```
 
+**From 3.1:** these changed, and what's still written the old way doesn't compile.
+
+| 3.1 | now |
+| --- | --- |
+| `linear_gradient(from, to, stops)` | `linear_gradient(rect, stops)`: the two points are a rectangle's corners, as for `draw::line` |
+| `geometry::line(from, to)` | `geometry::line(rect)` |
+| `copy(dst, at, dither(src), clip)` | `copy(dst, at, dither(src), copy_mode::blend, clip)`, as with any other source |
+| `copy(dst, at, dither(src), src_rect, matrix, ...)` | `copy(dst, at, dither(src), src_rect, copy_mode::blend, matrix, ...)` |
+
 <a name="14.3"></a>
 
 ## 14.3 Pixels, bitmaps and positioning

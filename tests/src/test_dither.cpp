@@ -142,7 +142,7 @@ TEST(dither_redraws_and_paints) {
         b.fill(b.bounds(), ega::white);
     };
     const gradient_stop<rgb24> stops[] = {{0, rgb24(240, 200, 20)}, {1, rgb24(20, 60, 200)}};
-    const linear_gradient ramp(spoint16(0, 0), spoint16(W, H), stops);
+    const linear_gradient ramp(srect16(0, 0, W, H), stops);
     draw_cache cache(g_cache, sizeof(g_cache));
     const srect16 all(3, 2, W - 4, H - 3);
     // bayer: drawn in quarters, it's as if drawn whole
@@ -175,11 +175,11 @@ TEST(dither_redraws_and_paints) {
     CHECK(draw::copy(b, spoint16(0, 0), dither(photo)) == gfx_result::success);
     CHECK(same(a, b));
     b.fill(b.bounds(), ega::white);
-    CHECK(draw::copy(b, spoint16(0, 0), dither(photo), photo.bounds(), matrix::identity, resample_mode::automatic, cache) == gfx_result::success);
+    CHECK(draw::copy(b, spoint16(0, 0), dither(photo), photo.bounds(), copy_mode::blend, matrix::identity, resample_mode::automatic, cache) == gfx_result::success);
     CHECK(same(a, b));
     // moved and clipped: the pattern stays with the destination
     reset();
-    CHECK(draw::copy(a, spoint16(5, 7), dither(photo), srect16(20, 20, 70, 60)) == gfx_result::success);
+    CHECK(draw::copy(a, spoint16(5, 7), dither(photo), copy_mode::blend, srect16(20, 20, 70, 60)) == gfx_result::success);
     CHECK(draw::filled_rectangle(b, srect16(20, 20, 70, 60), dither(texture(photo, spoint16(5, 7)))) == gfx_result::success);
     CHECK(same(a, b));
     // enough colors: exactly the paint
@@ -256,12 +256,12 @@ TEST(dither_floyd_steinberg) {
     CHECK(draw::filled_path(b, shape, dither<dither_mode::floyd_steinberg>(photo), fill_rule::non_zero, grows) == gfx_result::success);
     CHECK(same(a, b));
     // no memory for the row
-    CHECK(draw::copy(b, spoint16(0, 0), dither<dither_mode::floyd_steinberg>(photo), no_clip(), no_allocator()) == gfx_result::out_of_memory);
+    CHECK(draw::copy(b, spoint16(0, 0), dither<dither_mode::floyd_steinberg>(photo), copy_mode::blend, no_clip(), no_allocator()) == gfx_result::out_of_memory);
     draw_cache tiny(g_cache, 100);
     CHECK(draw::copy(b, spoint16(0, 0), dither<dither_mode::floyd_steinberg>(photo), tiny) == gfx_result::out_of_memory);
     // with a gradient's table held as well
     const gradient_stop<rgb24> stops[] = {{0, rgb24(240, 200, 20)}, {1, rgb24(20, 60, 200)}};
-    const linear_gradient ramp(spoint16(0, 0), spoint16(W, 0), stops);
+    const linear_gradient ramp(srect16(0, 0, W, 0), stops);
     draw_cache just(g_cache, size_t(W * 6 + 64));
     CHECK(draw::filled_ellipse(a, srect16(0, 0, W - 1, H - 1), dither<dither_mode::floyd_steinberg>(ramp), cache) == gfx_result::success);
     b.fill(b.bounds(), ega::white);
@@ -363,7 +363,7 @@ TEST(dither_output_images) {
     for (int k = 0; k < 2; ++k) {
         const int16_t o = int16_t(k * 160);
         const dither_edges ed = k ? dither_edges::threshold : dither_edges::blend;
-        CHECK(draw::filled_rounded_rectangle(mono, srect16(int16_t(o + 6), 6, int16_t(o + 153), 60), dither(linear_gradient(spoint16(o, 0), spoint16(int16_t(o + 160), 0), stops), ed), 12,
+        CHECK(draw::filled_rounded_rectangle(mono, srect16(int16_t(o + 6), 6, int16_t(o + 153), 60), dither(linear_gradient(srect16(spoint16(o, 0), spoint16(int16_t(o + 160), 0)), stops), ed), 12,
                                              cache) == gfx_result::success);
         CHECK(draw::filled_ellipse(mono, srect16(int16_t(o + 6), 68, int16_t(o + 75), 137), dither(radial_gradient(spoint16(int16_t(o + 50), 90), 60, stops), ed), cache) == gfx_result::success);
         CHECK(draw::ellipse(mono, srect16(int16_t(o + 86), 72, int16_t(o + 149), 133), dither(rgb24(110, 110, 110), ed), 9) == gfx_result::success);
@@ -378,7 +378,7 @@ TEST(dither_output_images) {
     // a gentle gradient on rgb565, plain above and dithered below
     bitmap<rgb_pixel<16>> hi(size16(PW, PH), mem);
     const gradient_stop<rgb24> gentle[] = {{0, rgb24(24, 32, 64)}, {1, rgb24(56, 72, 110)}};
-    const linear_gradient sky(spoint16(0, 0), spoint16(PW, 0), gentle);
+    const linear_gradient sky(srect16(0, 0, PW, 0), gentle);
     CHECK(draw::filled_rectangle(hi, srect16(0, 0, PW - 1, 119), sky) == gfx_result::success);
     CHECK(draw::filled_rectangle(hi, srect16(0, 120, PW - 1, PH - 1), dither(sky)) == gfx_result::success);
     save("out/dither_rgb565_gradient.bmp", hi);

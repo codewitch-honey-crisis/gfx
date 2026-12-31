@@ -771,7 +771,10 @@ gfx_result fast_arc_impl(Writer& w, const srect16& bounds, int16_t start_angle, 
 }  // namespace helpers
 
 /// @brief Drawing routines. See gfx_draw_fast.hpp for the fast_* family.
-// The public fast_ draws take an optional clip rectangle (an srect16) as
+// The fast_ draws take what their anti-aliased twins do: points, rectangles and
+// paths of any coordinate type, one radius or two, and any angle. They work in
+// whole pixels and degrees, so a fraction goes to the nearest one.
+// They take an optional clip rectangle, of any coordinate type, as
 // their last argument. Clip shapes are for the anti-aliased draws.
 #define GFX_FAST_CLIP_RESULT(Clip) helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result>
 namespace helpers {
@@ -785,27 +788,31 @@ template <typename Clip, bool IsClip>
 inline constexpr bool fast_clip_check_v = fast_clip_check<Clip, IsClip>::value;
 template <typename Clip>
 struct fast_clip_check<Clip, true> {
-    static_assert(is_rect_clip_v<Clip>, "draw::fast_ routines take a clipping rectangle (srect16) only; clip shapes need the anti-aliased draws");
+    static_assert(is_rect_clip_v<Clip>, "draw::fast_ routines take a clipping rectangle only; clip shapes need the anti-aliased draws");
     static constexpr bool value = true;
 };
+// whole degrees: the nearest (an angle is never past 32767)
+constexpr int16_t whole_degrees(angle value) { return int16_t(math::fx_round<16>(value.raw)); }
+// two of a corner radius, in whole pixels
+constexpr int corner_size(coord radius) { return radius.raw > 0 ? int((radius.raw + 64) >> 7) : 0; }
 }  // namespace helpers
 namespace draw {
 
 /// @brief Draws one pixel.
 /// @param destination the draw destination
-/// @param location the pixel
+/// @param location the pixel, in any coordinate type
 /// @param color the color, in any pixel type
 /// @param clip optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_point(Destination& destination, spoint16 location, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_point(Destination& destination, const pixel_point& location, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
     const uint8_t alpha = color.opacity8();
     if (alpha == 0) return gfx_result::success;
     if constexpr (PixelType::has_alpha && is_draw_source_v<Destination>) {
         if (alpha < 255) {
             // translucent: the writer blends
-            helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+            helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
             return w.pixel(location.x, location.y);
         }
     }
@@ -813,8 +820,8 @@ GFX_FAST_CLIP_RESULT(Clip) fast_point(Destination& destination, spoint16 locatio
     // writer to set up (this is the per-pixel path many fallbacks take)
     const size16 d = destination.dimensions();
     if (location.x < 0 || location.y < 0 || location.x >= int(d.width) || location.y >= int(d.height)) return gfx_result::success;
-    if (const srect16* const cp = helpers::clip_rect(clip)) {
-        const srect16 c = cp->normalize();
+    if constexpr (!helpers::is_same_v<Clip, no_clip>) {
+        const srect16 c = helpers::clip_arg(clip).normalize();
         if (location.x < c.x1 || location.x > c.x2 || location.y < c.y1 || location.y > c.y2) return gfx_result::success;
     }
     typename Destination::pixel_type px;
@@ -829,23 +836,23 @@ GFX_FAST_CLIP_RESULT(Clip) fast_point(Destination& destination, spoint16 locatio
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_line(Destination& destination, const srect16& line, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_line(Destination& destination, const pixel_rect& line, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     return helpers::fast_line_impl(w, line.x1, line.y1, line.x2, line.y2);
 }
 
 /// @brief Draws the outline of a rectangle, one pixel wide.
 /// @param destination the draw destination
-/// @param bounds the rectangle (inclusive; corners in any order)
+/// @param bounds the rectangle (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rectangle(Destination& destination, const srect16& bounds, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_rectangle(Destination& destination, const pixel_rect& bounds, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     const srect16 r = bounds.normalize();
     gfx_result res = w.hline(r.x1, r.x2, r.y1);
@@ -859,27 +866,27 @@ GFX_FAST_CLIP_RESULT(Clip) fast_rectangle(Destination& destination, const srect1
 
 /// @brief Fills a rectangle.
 /// @param destination the draw destination
-/// @param bounds the rectangle (inclusive; corners in any order)
+/// @param bounds the rectangle (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rectangle(Destination& destination, const srect16& bounds, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_filled_rectangle(Destination& destination, const pixel_rect& bounds, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     return w.rect(bounds.x1, bounds.y1, bounds.x2, bounds.y2);
 }
 
 /// @brief Draws the outline of the ellipse that fits a rectangle, one pixel wide.
 /// @param destination the draw destination
-/// @param bounds the rectangle the ellipse fits (inclusive; corners in any order)
+/// @param bounds the rectangle the ellipse fits (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_ellipse(Destination& destination, const srect16& bounds, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_ellipse(Destination& destination, const pixel_rect& bounds, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     const srect16 r = bounds.normalize();
     if (r.x1 == r.x2 || r.y1 == r.y2) return w.rect(r.x1, r.y1, r.x2, r.y2);
@@ -888,14 +895,14 @@ GFX_FAST_CLIP_RESULT(Clip) fast_ellipse(Destination& destination, const srect16&
 
 /// @brief Fills the ellipse that fits a rectangle.
 /// @param destination the draw destination
-/// @param bounds the rectangle the ellipse fits (inclusive; corners in any order)
+/// @param bounds the rectangle the ellipse fits (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_ellipse(Destination& destination, const srect16& bounds, PixelType color, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_filled_ellipse(Destination& destination, const pixel_rect& bounds, PixelType color, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     const srect16 r = bounds.normalize();
     if (r.x1 == r.x2 || r.y1 == r.y2) return w.rect(r.x1, r.y1, r.x2, r.y2);
@@ -917,17 +924,17 @@ GFX_FAST_CLIP_RESULT(Clip) fast_filled_ellipse(Destination& destination, const s
 /// [start_angle, end_angle), so arcs that split 360 degrees between them
 /// draw each pixel of the ellipse once.
 /// @param destination the draw destination
-/// @param bounds the rectangle the ellipse fits (inclusive; corners in any order)
+/// @param bounds the rectangle the ellipse fits (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param start_angle where the arc starts, in degrees
 /// @param end_angle where the arc ends, in degrees, clockwise from start_angle
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_arc(Destination& destination, const srect16& bounds, PixelType color, int16_t start_angle, int16_t end_angle, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_arc(Destination& destination, const pixel_rect& bounds, PixelType color, angle start_angle, angle end_angle, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
-    return helpers::fast_arc_impl(w, bounds, start_angle, end_angle, false);
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
+    return helpers::fast_arc_impl(w, bounds, helpers::whole_degrees(start_angle), helpers::whole_degrees(end_angle), false);
 }
 
 /// @brief Fills a pie wedge of the ellipse that fits a rectangle: the pixels of
@@ -936,215 +943,61 @@ GFX_FAST_CLIP_RESULT(Clip) fast_arc(Destination& destination, const srect16& bou
 /// with each pixel written once. A very narrow wedge can miss the center
 /// pixel(s): only pixels whose centers fall inside the wedge are drawn.
 /// @param destination the draw destination
-/// @param bounds the rectangle the ellipse fits (inclusive; corners in any order)
+/// @param bounds the rectangle the ellipse fits (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param start_angle where the wedge starts, in degrees
 /// @param end_angle where the wedge ends, in degrees, clockwise from start_angle
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_arc(Destination& destination, const srect16& bounds, PixelType color, int16_t start_angle, int16_t end_angle, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_filled_arc(Destination& destination, const pixel_rect& bounds, PixelType color, angle start_angle, angle end_angle, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
-    return helpers::fast_arc_impl(w, bounds, start_angle, end_angle, true);
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
+    return helpers::fast_arc_impl(w, bounds, helpers::whole_degrees(start_angle), helpers::whole_degrees(end_angle), true);
 }
 
 /// @brief Draws the outline of a rectangle with rounded corners, one pixel wide.
 /// @param destination the draw destination
-/// @param bounds the rectangle (inclusive; corners in any order)
+/// @param bounds the rectangle (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param radii the corner radii, horizontal and vertical; clamped to half the
 ///   rectangle's size (radii at least that large draw an ellipse)
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rounded_rectangle(Destination& destination, const srect16& bounds, PixelType color, ssize16 radii, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_rounded_rectangle(Destination& destination, const pixel_rect& bounds, PixelType color, const corner_radii& radii, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     const srect16 r = bounds.normalize();
     const int wd = r.x2 - r.x1 + 1, ht = r.y2 - r.y1 + 1;
-    int a = radii.width > 0 ? radii.width * 2 : 0, b = radii.height > 0 ? radii.height * 2 : 0;
+    int a = helpers::corner_size(radii.x), b = helpers::corner_size(radii.y);
     if (a > wd) a = wd;
     if (b > ht) b = ht;
     if (a < 2 || b < 2) return fast_rectangle(destination, r, color, clip);
     return helpers::draw_round_shape(w, r, a, b, false);
 }
-/// @brief Draws the outline of a rectangle with rounded corners of one radius.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radius the radius
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rounded_rectangle(Destination& destination, const srect16& bounds, PixelType color, int16_t radius, const Clip& clip = Clip()) {
-    return fast_rounded_rectangle(destination, bounds, color, ssize16(radius, radius), clip);
-}
 
 /// @brief Fills a rectangle with rounded corners.
 /// @param destination the draw destination
-/// @param bounds the rectangle (inclusive; corners in any order)
+/// @param bounds the rectangle (any coordinate type; inclusive; corners in any order)
 /// @param color the color, in any pixel type
 /// @param radii the corner radii, horizontal and vertical; clamped to half the
 ///   rectangle's size (radii at least that large fill an ellipse)
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rounded_rectangle(Destination& destination, const srect16& bounds, PixelType color, ssize16 radii, const Clip& clip = Clip()) {
+GFX_FAST_CLIP_RESULT(Clip) fast_filled_rounded_rectangle(Destination& destination, const pixel_rect& bounds, PixelType color, const corner_radii& radii, const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    helpers::solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(helpers::clip_arg(clip)));
     if (!w.visible()) return gfx_result::success;
     const srect16 r = bounds.normalize();
     const int wd = r.x2 - r.x1 + 1, ht = r.y2 - r.y1 + 1;
-    int a = radii.width > 0 ? radii.width * 2 : 0, b = radii.height > 0 ? radii.height * 2 : 0;
+    int a = helpers::corner_size(radii.x), b = helpers::corner_size(radii.y);
     if (a > wd) a = wd;
     if (b > ht) b = ht;
     if (a < 2 || b < 2) return w.rect(r.x1, r.y1, r.x2, r.y2);
     return helpers::draw_round_shape(w, r, a, b, true);
-}
-/// @brief Fills a rectangle with rounded corners of one radius.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radius the radius
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rounded_rectangle(Destination& destination, const srect16& bounds, PixelType color, int16_t radius, const Clip& clip = Clip()) {
-    return fast_filled_rounded_rectangle(destination, bounds, color, ssize16(radius, radius), clip);
-}
-
-// Unsigned overloads, as in gfx 2.x: each takes a rect16 (or point16) and
-// forwards to its srect16 (spoint16) twin.
-
-/// @brief fast_point() at an unsigned location.
-/// @param destination the draw destination
-/// @param location the location
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_point(Destination& destination, point16 location, PixelType color, const Clip& clip = Clip()) {
-    return fast_point(destination, (spoint16)location, color, clip);
-}
-/// @brief fast_line() with unsigned endpoints.
-/// @param destination the draw destination
-/// @param line the line
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_line(Destination& destination, const rect16& line, PixelType color, const Clip& clip = Clip()) {
-    return fast_line(destination, (srect16)line, color, clip);
-}
-/// @brief fast_rectangle() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rectangle(Destination& destination, const rect16& bounds, PixelType color, const Clip& clip = Clip()) {
-    return fast_rectangle(destination, (srect16)bounds, color, clip);
-}
-/// @brief fast_filled_rectangle() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rectangle(Destination& destination, const rect16& bounds, PixelType color, const Clip& clip = Clip()) {
-    return fast_filled_rectangle(destination, (srect16)bounds, color, clip);
-}
-/// @brief fast_ellipse() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_ellipse(Destination& destination, const rect16& bounds, PixelType color, const Clip& clip = Clip()) {
-    return fast_ellipse(destination, (srect16)bounds, color, clip);
-}
-/// @brief fast_filled_ellipse() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_ellipse(Destination& destination, const rect16& bounds, PixelType color, const Clip& clip = Clip()) {
-    return fast_filled_ellipse(destination, (srect16)bounds, color, clip);
-}
-/// @brief fast_arc() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param start_angle the start, in degrees
-/// @param end_angle the end, in degrees
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_arc(Destination& destination, const rect16& bounds, PixelType color, int16_t start_angle, int16_t end_angle, const Clip& clip = Clip()) {
-    return fast_arc(destination, (srect16)bounds, color, start_angle, end_angle, clip);
-}
-/// @brief fast_filled_arc() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param start_angle the start, in degrees
-/// @param end_angle the end, in degrees
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_arc(Destination& destination, const rect16& bounds, PixelType color, int16_t start_angle, int16_t end_angle, const Clip& clip = Clip()) {
-    return fast_filled_arc(destination, (srect16)bounds, color, start_angle, end_angle, clip);
-}
-/// @brief fast_rounded_rectangle() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radii the radii
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rounded_rectangle(Destination& destination, const rect16& bounds, PixelType color, ssize16 radii, const Clip& clip = Clip()) {
-    return fast_rounded_rectangle(destination, (srect16)bounds, color, radii, clip);
-}
-/// @brief fast_rounded_rectangle() with an unsigned rectangle and one radius.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radius the radius
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_rounded_rectangle(Destination& destination, const rect16& bounds, PixelType color, int16_t radius, const Clip& clip = Clip()) {
-    return fast_rounded_rectangle(destination, (srect16)bounds, color, radius, clip);
-}
-/// @brief fast_filled_rounded_rectangle() with an unsigned rectangle.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radii the radii
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rounded_rectangle(Destination& destination, const rect16& bounds, PixelType color, ssize16 radii, const Clip& clip = Clip()) {
-    return fast_filled_rounded_rectangle(destination, (srect16)bounds, color, radii, clip);
-}
-/// @brief fast_filled_rounded_rectangle() with an unsigned rectangle and one radius.
-/// @param destination the draw destination
-/// @param bounds the bounding rectangle
-/// @param color the color
-/// @param radius the radius
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_rounded_rectangle(Destination& destination, const rect16& bounds, PixelType color, int16_t radius, const Clip& clip = Clip()) {
-    return fast_filled_rounded_rectangle(destination, (srect16)bounds, color, radius, clip);
 }
 
 }  // namespace draw
@@ -1154,7 +1007,7 @@ namespace helpers {
 template <typename Destination, typename PixelType, typename Path>
 gfx_result fast_polyline(Destination& destination, const Path& path, PixelType color, const srect16* clip) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    solid_writer<Destination, PixelType> w(destination, color, clip);
     if (!w.visible() || path.empty()) return gfx_result::success;
     if (path.size() == 1) {
         const spoint16 p = path[0];
@@ -1176,7 +1029,7 @@ template <typename Destination, typename PixelType, typename Path>
 gfx_result fast_polygon(Destination& destination, const Path& path, PixelType color, const srect16* clip) {
     if (path.size() < 3) return fast_polyline(destination, path, color, clip);
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
-    solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    solid_writer<Destination, PixelType> w(destination, color, clip);
     if (!w.visible()) return gfx_result::success;
     // every edge leaves off its end pixel, which the next edge starts with
     for (size_t i = 0; i < path.size(); ++i) {
@@ -1192,7 +1045,7 @@ gfx_result fast_filled_polygon(Destination& destination, const Path& path, Pixel
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
     const size_t n = path.size();
     if (n < 3) return gfx_result::success;
-    solid_writer<Destination, PixelType> w(destination, color, helpers::clip_rect(clip));
+    solid_writer<Destination, PixelType> w(destination, color, clip);
     if (!w.visible()) return gfx_result::success;
     srect16 pr = path.bounds();
     if (!pr.intersects(w.clip())) return gfx_result::success;
@@ -1281,78 +1134,44 @@ namespace draw {
 /// Each joint is written once. Segments that cross or double back over each
 /// other still overlap there.
 /// @param destination the draw destination
-/// @param path the points
+/// @param path a path or an array of points, of any coordinate type
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_polyline(Destination& destination, const_spath16 path, PixelType color, const Clip& clip = Clip()) {
-    return helpers::fast_polyline(destination, path, color, helpers::clip_rect(clip));
+template <typename Destination, typename Path, typename PixelType, typename Clip = no_clip>
+GFX_FAST_CLIP_RESULT(Clip) fast_polyline(Destination& destination, const Path& path, PixelType color, const Clip& clip = Clip()) {
+    static_assert(helpers::is_path_v<Path>, "path must be a path or an array of points, of any coordinate type (see gfx_positioning.hpp)");
+    return helpers::with_pixel_path(path, [&](const auto& points) { return helpers::fast_polyline(destination, points, color, helpers::clip_rect(helpers::clip_arg(clip))); });
 }
-#ifdef GFX_HAS_PROGMEM
-/// @brief The same, for a path over a PROGMEM array.
-/// @param destination the draw destination
-/// @param path the points
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_polyline(Destination& destination, progmem_spath16 path, PixelType color, const Clip& clip = Clip()) {
-    return helpers::fast_polyline(destination, path, color, helpers::clip_rect(clip));
-}
-#endif
 
 /// @brief Draws the closed outline through a path's points, one pixel wide. Each
 /// corner is written once. Edges that cross each other still overlap there.
 /// @param destination the draw destination
-/// @param path the points; the last connects back to the first
+/// @param path a path or an array of points, of any coordinate type; the last connects back to the first
 /// @param color the color, in any pixel type
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_polygon(Destination& destination, const_spath16 path, PixelType color, const Clip& clip = Clip()) {
-    return helpers::fast_polygon(destination, path, color, helpers::clip_rect(clip));
+template <typename Destination, typename Path, typename PixelType, typename Clip = no_clip>
+GFX_FAST_CLIP_RESULT(Clip) fast_polygon(Destination& destination, const Path& path, PixelType color, const Clip& clip = Clip()) {
+    static_assert(helpers::is_path_v<Path>, "path must be a path or an array of points, of any coordinate type (see gfx_positioning.hpp)");
+    return helpers::with_pixel_path(path, [&](const auto& points) { return helpers::fast_polygon(destination, points, color, helpers::clip_rect(helpers::clip_arg(clip))); });
 }
-#ifdef GFX_HAS_PROGMEM
-/// @brief The same, for a path over a PROGMEM array.
-/// @param destination the draw destination
-/// @param path the points
-/// @param color the color
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_polygon(Destination& destination, progmem_spath16 path, PixelType color, const Clip& clip = Clip()) {
-    return helpers::fast_polygon(destination, path, color, helpers::clip_rect(clip));
-}
-#endif
 
 /// @brief Fills the polygon through a path's points. Pixels whose centers are inside
 /// the shape are filled. No memory is allocated. Each row's crossings go in a
 /// 16-entry stack buffer (112 bytes), so the cost is O(points) per row; a row
 /// with more crossings falls back to an O(points^2) walk with no storage.
 /// @param destination the draw destination
-/// @param path the points; the last connects back to the first
+/// @param path a path or an array of points, of any coordinate type; the last connects back to the first
 /// @param color the color, in any pixel type
 /// @param rule how overlapping and self-intersecting areas are decided
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_polygon(Destination& destination, const_spath16 path, PixelType color, fill_rule rule = fill_rule::non_zero, const Clip& clip = Clip()) {
-    return helpers::fast_filled_polygon(destination, path, color, rule, helpers::clip_rect(clip));
+template <typename Destination, typename Path, typename PixelType, typename Clip = no_clip>
+GFX_FAST_CLIP_RESULT(Clip) fast_filled_polygon(Destination& destination, const Path& path, PixelType color, fill_rule rule = fill_rule::non_zero, const Clip& clip = Clip()) {
+    static_assert(helpers::is_path_v<Path>, "path must be a path or an array of points, of any coordinate type (see gfx_positioning.hpp)");
+    return helpers::with_pixel_path(path, [&](const auto& points) { return helpers::fast_filled_polygon(destination, points, color, rule, helpers::clip_rect(helpers::clip_arg(clip))); });
 }
-#ifdef GFX_HAS_PROGMEM
-/// @brief The same, for a path over a PROGMEM array.
-/// @param destination the draw destination
-/// @param path the points
-/// @param color the color
-/// @param rule how overlapping and self-intersecting areas are decided
-/// @param clip an optional clipping rectangle
-/// @return the result of the draw
-template <typename Destination, typename PixelType, typename Clip = no_clip>
-GFX_FAST_CLIP_RESULT(Clip) fast_filled_polygon(Destination& destination, progmem_spath16 path, PixelType color, fill_rule rule = fill_rule::non_zero, const Clip& clip = Clip()) {
-    return helpers::fast_filled_polygon(destination, path, color, rule, helpers::clip_rect(clip));
-}
-#endif
 #undef GFX_FAST_CLIP_RESULT
 // draw::fast_icon and draw::icon are in gfx_draw_icon.hpp
 

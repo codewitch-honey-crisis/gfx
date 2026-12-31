@@ -22,7 +22,7 @@ void draw_all(bmp& b, allocator& scratch) {
     const srect16 r(20, 15, 170, 120);
     b.fill(b.bounds(), color<rgb16>::white);
     CHECK(draw::shadow(b, r, k_ink, corner_radii(12), shadow_style({3, 5}, 10), no_clip(), scratch) == gfx_result::success);
-    CHECK(draw::filled_rounded_rectangle(b, r, linear_gradient<rgb16>({20, 15}, {170, 120}, stops), corner_radii(12), no_clip(), scratch) == gfx_result::success);
+    CHECK(draw::filled_rounded_rectangle(b, r, linear_gradient<rgb16>({20, 15, 170, 120}, stops), corner_radii(12), no_clip(), scratch) == gfx_result::success);
     CHECK(draw::filled_ellipse(b, srect16(40, 30, 120, 100), k_ink, no_clip(), scratch) == gfx_result::success);
     CHECK(draw::line(b, srect16(5, 140, 190, 8), k_ink, 5, line_cap::round, no_clip(), scratch) == gfx_result::success);
     CHECK(draw::ellipse(b, r, k_ink, 3, matrix::create_rotate(20), srect16(0, 0, 150, 149), scratch) == gfx_result::success);

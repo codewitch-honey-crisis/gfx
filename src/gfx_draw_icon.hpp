@@ -387,7 +387,7 @@ namespace draw {
 /// skip or one fill. A write-only destination gets the pixels at least half
 /// covered, opaque.
 /// @param destination the draw destination
-/// @param location the top left of the turned icon
+/// @param location the top left of the turned icon, in any coordinate type (a fraction goes to the nearest pixel)
 /// @param source the alpha map: any draw source with an alpha channel
 /// @param color the color, in any pixel type (its own alpha multiplies the icon's)
 /// @param rot how the icon is turned and mirrored (see rotation)
@@ -395,11 +395,11 @@ namespace draw {
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename Source, typename PixelType, typename Clip = no_clip>
-helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_icon(Destination& destination, spoint16 location,
+helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_icon(Destination& destination, const pixel_point& location,
                                                                                                              const Source& source, PixelType color,
                                                                                                              rotation rot = rotation::none, bool invert = false,
                                                                                                              const Clip& clip = Clip()) {
-    return helpers::fast_icon_impl(destination, location, source, source.bounds(), color, rot, invert, helpers::clip_rect(clip));
+    return helpers::fast_icon_impl(destination, location, source, source.bounds(), color, rot, invert, helpers::clip_rect(helpers::clip_arg(clip)));
 }
 
 /// @brief Draws an icon in any paint, anti-aliased: an alpha map whose alpha is
@@ -426,7 +426,7 @@ helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> 
                                                                                                    resample_mode interpolation = resample_mode::automatic,
                                                                                                    bool invert = false,
                                                                                                    const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::icon_draw(destination, location, source, source.bounds(), paint, xform, interpolation, invert, helpers::draw_scratch(scratch), clip);
+    return helpers::icon_draw(destination, location, source, source.bounds(), paint, xform, interpolation, invert, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief icon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -447,7 +447,7 @@ helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> 
                                                                                                    resample_mode interpolation,
                                                                                                    bool invert, draw_cache& cache,
                                                                                                    const Clip& clip = Clip()) {
-    return helpers::icon_draw(destination, location, source, source.bounds(), paint, xform, interpolation, invert, &cache, clip);
+    return helpers::icon_draw(destination, location, source, source.bounds(), paint, xform, interpolation, invert, &cache, helpers::clip_arg(clip));
 }
 /// @brief Draws an icon in any paint, untransformed: draw::icon with matrix::identity.
 /// @param destination the draw destination
@@ -462,7 +462,7 @@ helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> 
 template <typename Location = spoint16, typename Destination, typename Source, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> icon(Destination& destination, const Location& location, const Source& source, const Paint& paint,
                                                                      bool invert = false, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
-    return helpers::icon_draw(destination, location, source, source.bounds(), paint, identity_matrix(), resample_mode::automatic, invert, helpers::draw_scratch(scratch), clip);
+    return helpers::icon_draw(destination, location, source, source.bounds(), paint, identity_matrix(), resample_mode::automatic, invert, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
 /// @brief icon() with a draw cache: scratch memory so big shapes and gradients draw faster.
 /// @param destination the draw destination
@@ -477,7 +477,7 @@ helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Cl
 template <typename Location = spoint16, typename Destination, typename Source, typename Paint, typename Clip = no_clip>
 helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> icon(Destination& destination, const Location& location, const Source& source, const Paint& paint,
                                                                      bool invert, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::icon_draw(destination, location, source, source.bounds(), paint, identity_matrix(), resample_mode::automatic, invert, &cache, clip);
+    return helpers::icon_draw(destination, location, source, source.bounds(), paint, identity_matrix(), resample_mode::automatic, invert, &cache, helpers::clip_arg(clip));
 }
 /// @cond
 // Caches are taken by reference. A pointer to one would still convert to bool

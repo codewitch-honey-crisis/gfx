@@ -40,7 +40,7 @@ static const gradient_stop<rgb_pixel<16>> stops[] = {{0, color<rgb_pixel<16>>::r
 const text_edges letters(srect16(dst.bounds()), info, layout);
 const auto outline = stroke(letters, stroke_style(3, line_cap::butt, line_join::round));
 draw::rasterize(dst, transform(outline, matrix::create_rotate(-10, spoint16(160, 120))),
-                linear_gradient(point16(60, 0), point16(260, 0), stops));
+                linear_gradient(rect16(60, 0, 260, 0), stops));
 ```
 
 Nothing there builds a list of points. An edge source works out its lines as the rasterizer asks for them, so a big shape takes no more memory than a small one.

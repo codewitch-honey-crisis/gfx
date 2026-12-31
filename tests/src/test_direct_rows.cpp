@@ -108,8 +108,8 @@ TEST(gradient_rows_match_the_plain_way) {
     using p = rgb_pixel<16>;
     static static_bitmap<p, 120, 80> a, b;
     for (int k = 0; k < 4; ++k) {
-        const scalar_point to = k & 1 ? scalar_point(4, 76) : scalar_point(116, 4);
-        const linear_gradient<rgba_pixel<32>> g = k & 2 ? linear_gradient<rgba_pixel<32>>(scalar_point(4, 4), to, clear) : linear_gradient<rgba_pixel<32>>(scalar_point(4, 4), to, opaque);
+        const srect16 along = k & 1 ? srect16(4, 4, 4, 76) : srect16(4, 4, 116, 4);
+        const linear_gradient<rgba_pixel<32>> g = k & 2 ? linear_gradient<rgba_pixel<32>>(along, clear) : linear_gradient<rgba_pixel<32>>(along, opaque);
         a.fill(color<p>::gold);
         b.fill(color<p>::gold);
         draw_cache cache(default_allocator());

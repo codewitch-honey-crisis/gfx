@@ -785,22 +785,24 @@ namespace draw {
 /// decoded first, which is faster than drawing it whole), and enlarging is
 /// bilinear: raster_image::interpolation() can make it hard-edged instead.
 /// @param destination the draw destination
-/// @param location where the top left of the picture lands, once it's scaled and turned
+/// @param at where the top left of the picture lands, once it's scaled and turned, in any coordinate type
+///   (a fraction goes to the nearest pixel)
 ///   (or, for a scale of 0, the top left of the box it's fitted to)
 /// @param img the image
 /// @param scale how much to scale it by: any number type, held as 16.16. 0 fits it to
 ///   the destination: as large as it can be in its own proportions, and centered, in the
-///   box from location to the destination's right and bottom edges (the clip makes no
+///   box from there to the destination's right and bottom edges (the clip makes no
 ///   difference). That's what matrix::create_fit_preserve() does. Mind an animation that shrinks to 0: skip that frame. A negative scale
 ///   draws nothing. image_size() gives the size it comes out
 /// @param rot which way to turn it (TFT_eSPI's 0 to 7)
 /// @param clip an optional clipping rectangle
 /// @return the result of the draw
 template <typename Destination, typename Clip = no_clip>
-helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_image(Destination& destination, spoint16 location, const gfx::image& img,
+helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Clip>>, gfx_result> fast_image(Destination& destination, const pixel_point& at, const gfx::image& img,
                                                                                                               scalar scale = 1, rotation rot = rotation::none,
                                                                                                               const Clip& clip = Clip()) {
     static_assert(is_draw_destination_v<Destination>, "destination must be a draw destination (see gfx_target.hpp)");
+    spoint16 location = at;
     const raster_image* const source = img.raster();
     const size16 d = img.dimensions();
     if (d.width == 0) return gfx_result::invalid_state;
@@ -825,9 +827,9 @@ helpers::enable_if_t<helpers::fast_clip_check_v<Clip, helpers::is_draw_clip_v<Cl
     if (scale.raw != 65536 && (w > 32767 || h > 32767)) return gfx_result::not_supported;
     if (source == nullptr) {
         const matrix m = helpers::image_landing(d, size16(uint16_t(w), uint16_t(h)), rot, location);
-        return helpers::image_draw_shapes(destination, img, m, uint8_t(255), helpers::image_plain(), nullptr, clip);
+        return helpers::image_draw_shapes(destination, img, m, uint8_t(255), helpers::image_plain(), nullptr, helpers::clip_arg(clip));
     }
-    return helpers::image_put_all(destination, location, *source, size16(uint16_t(w), uint16_t(h)), rot, uint8_t(255), helpers::clip_rect(clip), source->interpolation());
+    return helpers::image_put_all(destination, location, *source, size16(uint16_t(w), uint16_t(h)), rot, uint8_t(255), helpers::clip_rect(helpers::clip_arg(clip)), source->interpolation());
 }
 }  // namespace draw
 /// @brief The size fast_image() draws an image at, for placing it.
@@ -849,18 +851,75 @@ inline size16 image_size(const gfx::image& img, size16 room, rotation rot = rota
     const size16 r = rotate_size(room, rot);
     return rotate_size(helpers::image_fitted(img.dimensions(), r.width, r.height), rot);
 }
+namespace helpers {
+// draw::image() of an image, or of dither(image)
+template <typename Destination, typename Location, typename Transform, typename Clip>
+gfx_result image_any(Destination& destination, const Location& location, const gfx::image& img, uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache* cache, const Clip& clip) {
+    return image_draw(destination, location, img, opacity, xform, interpolation, image_plain(), cache, clip);
+}
+template <typename Destination, typename Location, dither_mode Mode, typename Transform, typename Clip>
+gfx_result image_any(Destination& destination, const Location& location, const dithered_image<Mode>& img, uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache* cache, const Clip& clip) {
+    return image_draw(destination, location, img.source, opacity, xform, interpolation, image_dither<Mode>{img.edges}, cache, clip);
+}
+}  // namespace helpers
 namespace draw {
+// Every image() takes the same arguments in the same order:
+//
+//   image(destination, location, img [, opacity] [, xform [, interpolation]],
+//         then clip and an allocator, or a cache and clip)
 
 /// @brief Draws an image at its own size. Its alpha blends.
+///
+/// dither(img) draws it dithered. Bayer's pattern takes any transform. Floyd-Steinberg takes one that
+/// moves and scales.
 /// @param destination the draw destination
 /// @param location where its top left lands, in any coordinate type (a fraction resamples)
-/// @param img the image
+/// @param img the image, or dither() of one
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const gfx::image& img,
-                                                                                                       const Clip& clip = Clip()) {
-    return helpers::image_draw(destination, location, img, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::image_plain(), nullptr, clip);
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::image_any(destination, location, img, uint8_t(255), identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief Draws an image at its own size, with a draw cache.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param img the image, or dither() of one
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::image_any(destination, location, img, uint8_t(255), identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
+}
+/// @brief Draws an image at an opacity.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param img the image, or dither() of one
+/// @param opacity 0 (invisible) to 255
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, uint8_t opacity, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::image_any(destination, location, img, opacity, identity_matrix(), resample_mode::automatic, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
+}
+/// @brief Draws an image at an opacity, with a draw cache.
+/// @param destination the draw destination
+/// @param location where its top left lands, in any coordinate type (a fraction resamples)
+/// @param img the image, or dither() of one
+/// @param opacity 0 (invisible) to 255
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
+/// @param clip an optional clipping rectangle or clip shape (see clip_to())
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, uint8_t opacity, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::image_any(destination, location, img, opacity, identity_matrix(), resample_mode::automatic, &cache, helpers::clip_arg(clip));
 }
 /// @brief Draws an image through a transform, which moves, scales and turns it (not the
 /// clip). Where the transform shrinks it, its pixels are averaged first.
@@ -871,65 +930,65 @@ helpers::enable_if_t<helpers::is_point_v<Location> && helpers::is_draw_clip_v<Cl
 /// of one. To keep the fraction (a slow pan, say), pass bilinear or bicubic, or
 /// a location with a fraction.
 /// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type, before the transform
-/// @param img the image
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param img the image, or dither() of one
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the image, and not the clip
 /// @param interpolation how to resample (automatic: averaged shrinking and bilinear
 ///   enlarging on the fast way; else bilinear, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(
-    Destination& destination, const Location& location, const gfx::image& img, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip()) {
-    return helpers::image_draw(destination, location, img, uint8_t(255), xform, interpolation, helpers::image_plain(), nullptr, clip);
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::image_any(destination, location, img, uint8_t(255), xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief image() through a transform with a draw cache, which rounded clip shapes draw faster with.
+/// @brief Draws an image through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type, before the transform
-/// @param img the image
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param img the image, or dither() of one
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the image, and not the clip
+/// @param interpolation how to resample (automatic: averaged shrinking and bilinear
+///   enlarging on the fast way; else bilinear, bicubic enlarging)
 /// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Transform, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(
-    Destination& destination, const Location& location, const gfx::image& img, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
-    return helpers::image_draw(destination, location, img, uint8_t(255), xform, interpolation, helpers::image_plain(), &cache, clip);
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::image_any(destination, location, img, uint8_t(255), xform, interpolation, &cache, helpers::clip_arg(clip));
 }
 /// @brief Draws an image at an opacity, through a transform.
 /// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type, before the transform
-/// @param img the image
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param img the image, or dither() of one
 /// @param opacity 0 (invisible) to 255
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample
-/// @param cache scratch memory for the draw (draw_cache_none for none)
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the image, and not the clip
+/// @param interpolation how to resample (automatic: averaged shrinking and bilinear
+///   enlarging on the fast way; else bilinear, bicubic enlarging)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw
-template <typename Location = spoint16, typename Destination, typename Transform = identity_matrix, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(
-    Destination& destination, const Location& location, const gfx::image& img, uint8_t opacity, const Transform& xform = Transform(), resample_mode interpolation = resample_mode::automatic,
-    draw_cache& cache = draw_cache_none, const Clip& clip = Clip()) {
-    return helpers::image_draw(destination, location, img, opacity, xform, interpolation, helpers::image_plain(), &cache, clip);
+/// @param scratch where the draw's scratch memory comes from (no_allocator(): the stack)
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, uint8_t opacity, const Transform& xform, resample_mode interpolation = resample_mode::automatic, const Clip& clip = Clip(), allocator& scratch = GFX_DRAW_ALLOCATOR) {
+    return helpers::image_any(destination, location, img, opacity, xform, interpolation, helpers::draw_scratch(scratch), helpers::clip_arg(clip));
 }
-/// @brief Draws a dithered image: image(dst, location, dither(img)). Bayer's pattern
-/// takes any transform. Floyd-Steinberg takes one that moves and scales, and
-/// needs the cache.
+/// @brief Draws an image at an opacity, through a transform, with a draw cache.
 /// @param destination the draw destination
-/// @param location where its top left lands, in any coordinate type, before the transform
-/// @param img the image, from dither()
-/// @param xform matrix::identity (no cost), a matrix or a matrixr
-/// @param interpolation how to resample
-/// @param cache scratch memory for the draw (draw_cache_none for none)
+/// @param location where its top left lands, in any coordinate type (a fraction resamples), before the transform
+/// @param img the image, or dither() of one
+/// @param opacity 0 (invisible) to 255
+/// @param xform matrix::identity (no cost), a matrix or a matrixr. It moves the image, and not the clip
+/// @param interpolation how to resample (automatic: averaged shrinking and bilinear
+///   enlarging on the fast way; else bilinear, bicubic enlarging)
+/// @param cache scratch memory for the draw (draw_cache_none: the same as leaving it out)
 /// @param clip an optional clipping rectangle or clip shape (see clip_to())
-/// @return the result of the draw: not_supported for floyd_steinberg through a turn or a
-///   flip upside down, out_of_memory for it without a cache
-template <typename Location = spoint16, typename Destination, dither_mode Mode, typename Transform = identity_matrix, typename Clip = no_clip>
-helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(
-    Destination& destination, const Location& location, const dithered_image<Mode>& img, const Transform& xform = Transform(), resample_mode interpolation = resample_mode::automatic,
-    draw_cache& cache = draw_cache_none, const Clip& clip = Clip()) {
-    return helpers::image_draw(destination, location, img.source, uint8_t(255), xform, interpolation, helpers::image_dither<Mode>{img.edges}, &cache, clip);
+/// @return the result of the draw: for a floyd_steinberg image, not_supported through a turn or a
+///   flip upside down, and out_of_memory without enough scratch memory
+template <typename Location = spoint16, typename Destination, typename Image, typename Transform, typename Clip = no_clip>
+helpers::enable_if_t<helpers::is_point_v<Location> && is_transform_v<Transform> && helpers::is_draw_clip_v<Clip>, gfx_result> image(Destination& destination, const Location& location, const Image& img, uint8_t opacity, const Transform& xform, resample_mode interpolation, draw_cache& cache, const Clip& clip = Clip()) {
+    return helpers::image_any(destination, location, img, opacity, xform, interpolation, &cache, helpers::clip_arg(clip));
 }
 }  // namespace draw
 }  // namespace gfx

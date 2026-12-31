@@ -706,7 +706,7 @@ TEST(small_shapes_are_their_edges) {
 // whole-pixel rectangles and their outlines, exactly: every pixel wholly in or out
 TEST(whole_rectangles) {
     static const gradient_stop<gray> flat[] = {{0, white}, {1, white}};
-    const linear_gradient paint(spoint16(0, 0), spoint16(40, 30), flat);
+    const linear_gradient paint(srect16(0, 0, 40, 30), flat);
     const srect16 clips[] = {srect16(0, 0, W - 1, H - 1), srect16(12, 9, 25, 17), srect16(0, 0, 11, 40)};
     int bad = 0;
     for (int w = 2; w < 24; w += 3) {
@@ -762,7 +762,7 @@ static int windows_onto_shapes(int count) {
         const srect16 box(int16_t(x), int16_t(y), int16_t(x + w), int16_t(y + h));
         const rgba_pixel<32> color(230, 90, 20, uint8_t(pick(0, 1) != 0 ? 255 : 140));
         const gradient_stop<rgba_pixel<32>> stops[] = {{0, rgba_pixel<32>(255, 0, 0, 255)}, {1, rgba_pixel<32>(0, 0, 255, 120)}};
-        const linear_gradient upright(spoint16(0, int16_t(y)), spoint16(0, int16_t(y + h + 1)), stops);
+        const linear_gradient upright(srect16(0, int16_t(y), 0, int16_t(y + h + 1)), stops);
         const auto shape = [&](bitmap<P>& to, const srect16& clip) {
             switch (what) {
                 case 0: case 1: return draw::filled_rounded_rectangle(to, box, color, int16_t(r), draw_cache_none, clip);

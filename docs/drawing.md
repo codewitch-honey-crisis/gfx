@@ -152,7 +152,7 @@ using ink = color<rgb_pixel<24>>;
 static const gradient_stop<rgb_pixel<24>> stops[] = {{0.0f, ink::royal_blue}, {0.5f, ink::khaki}, {1.0f, ink::crimson}};
 
 const srect16 r(20, 20, 139, 99);
-draw::filled_rectangle(dst, r, linear_gradient(r.top_left(), r.bottom_right(), stops));           // between two points
+draw::filled_rectangle(dst, r, linear_gradient(r, stops));                                        // from one corner to the other
 draw::filled_ellipse(dst, r.offset(140, 0), radial_gradient(spoint16(220, 60), 60, stops));       // a center and a radius
 draw::arc(dst, srect16(100, 120, 199, 219), conic_gradient(spoint16(150, 170), 135, stops), 135, 405, 14); // a sweep, for gauges
 ```
@@ -185,7 +185,7 @@ using color_t = rgba_pixel<32>;
 static const gradient_stop<color_t> stops[] = {{0.0f, color<color_t>::white}, {1.0f, color<color_t>::black}};
 const bool fancy = true;
 any_paint<color_t> paint = color<color_t>::gray;
-if (fancy) paint = linear_gradient(point16(0, 0), point16(0, 100), stops);
+if (fancy) paint = linear_gradient(rect16(0, 0, 0, 100), stops);
 draw::filled_rectangle(dst, srect16(0, 0, 99, 99), paint);
 ```
 
@@ -205,6 +205,7 @@ draw::copy(dst, spoint16(190, 80), photo, copy_mode::blend,               // cut
            clip_to(ellipse_edges(srect16(190, 80, 253, 127))));
 ```
 
+- Every copy has its arguments in the same order: `copy(dst, location, source, source_rect, mode, opacity, transform, resample, ...)`, then a clip, or a cache and a clip. `source_rect`, `opacity` and the transform can each be left out. `dither(source)` goes wherever a source does.
 - `copy_mode::blend` is the default. `copy_mode::replace` writes the source's pixels as they are, alpha included: for putting back something you saved, say.
 - Source and destination can be the same bitmap, and can overlap. That's how you scroll.
 - With a transform, a third choice is how to [resample](transforms.md#6.5).
@@ -291,7 +292,7 @@ When a destination has few colors, `dither()` mixes the ones it has to suggest t
 static static_bitmap<gsc_pixel<1>, 200, 100> panel;
 static const gradient_stop<gsc_pixel<8>> fade[] = {{0, gsc_pixel<8>(0)}, {1, gsc_pixel<8>(255)}};
 
-draw::filled_rectangle(panel, srect16(0, 0, 199, 49), dither(linear_gradient(point16(0, 0), point16(200, 0), fade)));
+draw::filled_rectangle(panel, srect16(0, 0, 199, 49), dither(linear_gradient(rect16(0, 0, 200, 0), fade)));
 draw::copy(panel, spoint16(0, 50), dither(photo));
 draw::copy(panel, spoint16(100, 50), dither<dither_mode::floyd_steinberg>(photo), cache);
 ```
